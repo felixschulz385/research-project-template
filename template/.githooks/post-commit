@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Repo-managed post-commit hook: rebuild the read-only story board (output/board.html,
+# git-ignored) so it always shows the committed docs. Never fails: the commit is already made.
+hook_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+python3 "${hook_dir}/../scripts/docs.py" board >/dev/null || echo "post-commit: docs.py board failed" >&2
+exit 0

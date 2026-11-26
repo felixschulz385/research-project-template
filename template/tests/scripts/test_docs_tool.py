@@ -100,3 +100,52 @@ def test_design_names_collect_and_root(repo: Path, tmp_path_factory):
     r = subprocess.run([sys.executable, str(repo / "scripts/docs.py"), "--root", str(repo), "check"],
                        cwd=other, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout
+
+
+def _docs_module(repo: Path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("docs_tool", repo / "scripts" / "docs.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod    # dataclasses resolves annotations through it
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_board_open_decisions_and_parts(repo: Path):
+    d = _docs_module(repo)
+    body = ("# T\n\n## 0. Decisions for the author\n\n"
+            "1. **A.** Recommended: x. **Decided 2026-11-26:** yes.\n"
+            "2. **B.** Recommended: y.\n   **Decided:** as recommended (2026-11-26).\n"
+            "3. **C.** Recommended: z. **Decided:** …\n\n## 1. Questions\n")
+    assert [i.split(".")[0] for i in d.open_decisions(body)] == ["**C"]
+    parts = [("Lead 3: enforcement", "r"), ("Consequences: health", "r")]
+    assert d.part_index("Lead 3", parts) == 0 and d.part_index("Consequences", parts) == 1
+    assert d.part_index("Lead 9", parts) is None and d.part_index("", parts) is None
+
+
+def test_board_charter_and_evidence(repo: Path, tmp_path: Path):
+    d = _docs_module(repo)
+    charter = ("**State.** Active.\nSecond line.\n\n| Part | Status | Main result | Evidence |\n|---|---|---|---|\n"
+               "| Lead 1: price | done | No response | E10, E11 |\n\n**Next:** open items:\n\n"
+               "- one\n  continued\n- two\n\n**Branch.** x\n")
+    assert d.charter_rows(charter) == [["Lead 1: price", "done", "No response", "E10, E11"]]
+    assert d._para(charter, "State") == "Active. Second line."
+    assert d._bullets_after(charter, "Next") == ["one continued", "two"]
+    (tmp_path / "results.md").write_text("### E1. First\n\nsee [x](prespec-a.md)\n\n### E2. Second\n\nother\n")
+    ev = d.evidence(tmp_path)
+    assert {k: t for k, (t, _) in ev.items()} == {"E1": "First", "E2": "Second"}
+    spec = d.Doc(path=tmp_path / "prespec-a.md", body="**Status.** Recorded; see results.md (E2).\n")
+    assert d.own_evidence(spec, ev) == ["E1"]      # a linking section wins over Status refs
+    spec.path = tmp_path / "prespec-b.md"
+    assert d.own_evidence(spec, ev) == ["E2"]
+    assert d._md("**a** < `b` [c](d.md)") == "<b>a</b> &lt; <code>b</code> c"
+
+
+@pytest.mark.skipif(not (TEMPLATES / "prespec.md").exists(), reason="no prespec template")
+def test_board_writes_escaped_html(repo: Path):
+    _run(repo, "new", "line", "demo", "--title", "Demo line")
+    _run(repo, "new", "prespec", "demo", "alpha", "--title", "a < b")
+    r = _run(repo, "board")
+    assert r.returncode == 0, r.stderr
+    page = (repo / "output" / "board.html").read_text()
+    assert "a &lt; b" in page and "a < b" not in page and "Other storylines" in page

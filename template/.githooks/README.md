@@ -18,3 +18,6 @@ Enable once per clone (`core.hooksPath` is local config and is not cloned):
 - Only staged content is inspected by the first three; the docs check reads the working tree.
 - Fix generated tables with `python scripts/docs.py index`, then `git add` again.
 - Bypass once, deliberately: `git commit --no-verify`.
+
+`post-commit` rebuilds the read-only story board, `output/board.html` (git-ignored), with `scripts/docs.py board`.
+It never fails the commit; it only warns if the board cannot be built.

@@ -430,11 +430,31 @@ def cmd_index(cfg: dict) -> int:
 
 DECIDED_RE = re.compile(r"\*\*Decided.*?\d{4}-\d{2}-\d{2}", re.S)
 ITEM_RE = re.compile(r"^\d+\. ", re.M)
-CSS = """body{font:15px/1.45 system-ui,sans-serif;max-width:60rem;margin:1rem auto;padding:0 1rem;
-background:#fff;color:#222}h1,h2,h3{margin:1.2em 0 .3em}.b{border:1px solid #8886;border-radius:4px;
-padding:0 .4em;font-size:.85em}.warn{background:#fc03;border-color:#c80}.card{border:1px solid #8886;
-border-radius:6px;padding:.5em .8em;margin:.5em 0}.role{opacity:.7}button{float:right}
-@media(prefers-color-scheme:dark){body{background:#181818;color:#ddd}a{color:#8cf}}"""
+EREF_RE = re.compile(r"\bE(\d+)\b")
+ACTIVE = ("draft", "confirmed", "run")
+TAG_CLASS = {**dict.fromkeys(("done", "recorded", "complete", "final"), "ok"),
+             **dict.fromkeys(("draft", "confirmed", "run", "active", "proposed", "planned"), "info"),
+             **dict.fromkeys(("withdrawn", "stopped", "problem(s)"), "warn")}
+CSS = """:root{--bg:#f7f7f5;--fg:#1d1d1d;--mut:#666;--card:#fff;--line:#d9d9d6;--ok:#1a7f37;--okbg:#dcf5e3;
+--mid:#8a5a00;--midbg:#fff3c4;--info:#0b62c4;--infobg:#e0efff;--warn:#c62828;--warnbg:#fde7e7}
+@media(prefers-color-scheme:dark){:root{--bg:#151515;--fg:#e4e4e4;--mut:#9a9a9a;--card:#1e1e1e;--line:#353535;
+--ok:#4cc26a;--okbg:#13291b;--mid:#e0a930;--midbg:#2d2410;--info:#6cb0ff;--infobg:#102540;--warn:#ff6b6b;--warnbg:#3a1717}}
+body{font:15px/1.5 system-ui,sans-serif;max-width:66rem;margin:0 auto;padding:1rem;background:var(--bg);color:var(--fg)}
+a{color:var(--info)}h1{margin:.2em 0}h2{display:inline;font-size:1.35em;margin:0}
+h3{margin:1.4em 0 .4em;font-size:.85em;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+details.line{border-top:2px solid var(--line);padding-top:.8rem;margin-top:1.4rem}summary{cursor:pointer}
+.tag{display:inline-block;border-radius:999px;padding:0 .6em;font-size:.78em;font-weight:600;white-space:nowrap;
+background:var(--line);color:var(--fg);vertical-align:middle;margin:0 .15em;text-decoration:none}
+.ok{color:var(--ok);background:var(--okbg)}.mid{color:var(--mid);background:var(--midbg)}
+.info{color:var(--info);background:var(--infobg)}.warn{color:var(--warn);background:var(--warnbg)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.7em 1em;margin:.6em 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(19rem,1fr));gap:0 .7em}.grid .card{margin:.35em 0}
+.k{font-size:.78em;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+.mut{color:var(--mut)}.row{margin:.5em 0;padding-left:.8em;border-left:3px solid var(--line)}
+.step{margin:.6em 0;padding:.5em .8em;border:1px dashed var(--line);border-radius:6px}
+.open{border-left:3px solid var(--mid);padding-left:.7em;margin:.4em 0}
+button{float:right;font:inherit;font-size:.8em;cursor:pointer;margin-left:.5em}code{font-size:.9em}
+ul{margin:.25em 0;padding-left:1.2em}li{margin:.15em 0}"""
 
 
 def _section(body: str, num: int) -> str:
@@ -442,49 +462,212 @@ def _section(body: str, num: int) -> str:
     return m.group(1) if m else ""
 
 
+def _named(body: str, name: str) -> str:
+    """Body of the '## [n. ]<name>' section."""
+    m = re.search(rf"^## (?:\d+\. )?{re.escape(name)}.*?\n(.*?)(?=^## |\Z)", body, re.S | re.M)
+    return m.group(1) if m else ""
+
+
+def _para(body: str, label: str) -> str:
+    """The paragraph that opens with '**<label>.**' or '**<label>:**', without the label."""
+    m = re.search(rf"^\*\*{label}[.:]\*\*[ \t]*((?:.+\n?)*)", body, re.M)
+    return " ".join(m.group(1).split()) if m else ""
+
+
+def _bullets_after(body: str, label: str) -> list[str]:
+    """The bullet list right after the '**<label>:**' paragraph."""
+    m = re.search(rf"^\*\*{label}[.:]\*\*.*\n(?:.+\n)*\n((?:[-*] .*\n(?:[ \t]+\S.*\n)*)+)", body, re.M)
+    return [" ".join(b.split()) for b in re.split(r"^[-*] ", m.group(1), flags=re.M)[1:]] if m else []
+
+
+def _rows(table: str) -> list[list[str]]:
+    rows = [[c.strip() for c in r.strip().strip("|").split("|")] for r in table.splitlines() if r.startswith("|")]
+    return [r for r in rows if r and r[0] and not set(r[0]) <= set("-: ")]
+
+
+def decisions(body: str) -> list[tuple[str, bool]]:
+    """(text, decided) for each numbered item of '## 0.'; decided once a '**Decided' marker is
+    followed by a date anywhere in the item."""
+    return [(t, bool(DECIDED_RE.search(t))) for t in (" ".join(p.split()) for p in ITEM_RE.split(_section(body, 0))[1:])]
+
+
 def open_decisions(body: str) -> list[str]:
-    """Numbered items of '## 0.' with no '**Decided' marker followed by a date."""
-    parts = ITEM_RE.split(_section(body, 0))[1:]
-    return [" ".join(p.split()) for p in parts if not DECIDED_RE.search(p)]
+    return [t for t, done in decisions(body) if not done]
 
 
-def outline_parts(line_dir: Path) -> list[tuple[str, str]]:
-    """(Part, Role) rows of the outline's '## Structure' table."""
+def outline_parts(line_dir: Path) -> list[list[str]]:
+    """Rows of the outline's '## Structure' table: Part, Role, then any further columns."""
     f = line_dir / "outline.md"
-    m = re.search(r"^## Structure\n(.*?)(?=^## |\Z)", f.read_text(encoding="utf-8") if f.exists() else "",
-                  re.S | re.M)
-    rows = [[c.strip() for c in r.strip().strip("|").split("|")] for r in (m.group(1) if m else "").splitlines()
-            if r.startswith("|")]
-    return [(r[0], r[1] if len(r) > 1 else "") for r in rows[2:] if r]
+    return _rows(_named(f.read_text(encoding="utf-8"), "Structure"))[1:] if f.exists() else []
 
 
-def part_index(label: str, parts: list[tuple[str, str]]) -> int | None:
+def charter_rows(body: str) -> list[list[str]]:
+    """Rows of the charter's 'Part | Status | ...' table (storylines with their status and results)."""
+    m = re.search(r"^\| *Part *\| *Status *\|.*\n((?:\|.*\n?)*)", body, re.M)
+    return _rows(m.group(1)) if m else []
+
+
+def evidence(line_dir: Path) -> dict[str, tuple[str, str]]:
+    """{'E12': (title, body)} from the '### E12. Title' sections of the line's results page."""
+    f = line_dir / "results.md"
+    text = f.read_text(encoding="utf-8") if f.exists() else ""
+    return {f"E{n}": (t.strip(), b) for n, t, b in
+            re.findall(r"^#{2,4} E(\d+)\. ([^\n]+)\n(.*?)(?=^#{2,3} |\Z)", text, re.S | re.M)}
+
+
+def own_evidence(d: Doc, ev: dict[str, tuple[str, str]]) -> list[str]:
+    """The E sections that record this pre-spec: those linking its file, else the E refs in the
+    sentences of its Status paragraph that point to results.md (where the leads written after
+    their results cite their evidence)."""
+    linked = " ".join(k for k, (_, b) in ev.items() if d.path.name in b)
+    cited = " ".join(x for x in re.split(r"(?<=\.) ", _para(d.body, "Status")) if "results.md" in x)
+    return [k for k in _refs(linked or cited) if k in ev]
+
+
+def part_index(label: str, parts: list) -> int | None:
     """Index of the first Part cell starting with ``label`` (None if no label or no match)."""
-    return next((i for i, (p, _) in enumerate(parts) if label and p.lower().startswith(label.lower())), None)
+    return next((i for i, p in enumerate(parts) if label and p[0].lower().startswith(label.lower())), None)
 
 
-def _spec_card(d: Doc, branch: str) -> str:
+def _md(s: str) -> str:
+    """Inline Markdown as escaped HTML: links reduced to their text, code, bold, italics."""
+    s = html.escape(" ".join(s.split()), quote=False)
+    s = re.sub(r"\[([^\]]+)\]\([^)\s]+\)", r"\1", s)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)
+    return re.sub(r"(?<![*\w])\*([^*\s][^*]*)\*(?![*\w])", r"<i>\1</i>", s)
+
+
+def _tag(text: str) -> str:
+    cls = TAG_CLASS.get(text.split()[-1].lower(), "mid") if text else ""
+    return f'<span class="tag {cls}">{html.escape(text)}</span>' if text else ""
+
+
+def _href(p: Path) -> str:
+    return html.escape(Path(os.path.relpath(p, ROOT / "output")).as_posix(), quote=True)
+
+
+def _evidence(refs: list[str], ev: dict[str, tuple[str, str]], line_dir: Path) -> str:
+    res = _href(line_dir / "results.md")
+    items = []
+    for r in refs:
+        t = ev.get(r, ("", ""))[0]
+        anchor = re.sub(r"[^\w\- ]", "", f"{r}. {t}".lower()).replace(" ", "-")
+        items.append(f'<li><a href="{res}#{anchor}">{r}</a> {html.escape(t)}</li>')
+    return f'<ul class="mut">{"".join(items)}</ul>' if items else ""
+
+
+def _refs(text: str) -> list[str]:
+    return [f"E{n}" for n in sorted(set(EREF_RE.findall(text)), key=int)]
+
+
+def _spec_card(d: Doc, branch: str, ev: dict[str, tuple[str, str]]) -> str:
     e = html.escape
+    state, step = d.meta.get("state", ""), e(str(d.meta.get("step", "?")))
     m = re.search(r"\*\*Outcome in one line:\*\*[ \t]*(.+)", d.body)
     outcome = m.group(1).strip() if m and not m.group(1).startswith("(") else d.meta.get("summary", "")
     rules = [r.split("\n")[0] for r in re.findall(r"^- (.+)$", _section(d.body, 4), re.M)]
     nb = next((x for x in LINK_RE.findall(d.body) if x.endswith(".ipynb")), None)
-
-    def href(p: Path) -> str:
-        return e(Path(os.path.relpath(p, ROOT / "output")).as_posix())
-
-    links = f'<a href="{href(d.path)}">pre-spec</a>'
+    dec = decisions(d.body)
+    open_, done = [t for t, ok in dec if not ok], [t for t, ok in dec if ok]
+    refs = own_evidence(d, ev)
+    out = ['<div class="step">']
+    if state in ACTIVE:
+        task = ("Execute this step per AGENTS.md 'Executing a confirmed step'; return one Author Brief."
+                if state != "draft" else "Draft its §0 decisions and stop with an Author Brief.")
+        prompt = f"Repo: {ROOT}\nBranch: {branch}\nPre-spec: {d.rel}\n{task}"
+        out.append(f'<button data-p="{e(prompt, quote=True)}" onclick="navigator.clipboard.writeText'
+                   f'(this.dataset.p);this.textContent=\'Copied\'">Copy prompt</button>')
+    out.append(f'<b>Step {step}: {e(d.title.removesuffix(" (Pre-Specification)"))}</b> {_tag(state)}'
+               + (f" {_tag('not in results.md')}" if state == "recorded" and ev and not refs else "")
+               + (f' <span class="mut">{e(d.meta["note"])}</span>' if d.meta.get("note") else "")
+               + f"<div>{_md(outcome)}</div>")
+    if refs:
+        out.append(f'<div class="k">Results</div>{_evidence(refs, ev, d.path.parent)}')
+    if open_:
+        out.append(f'<div class="open"><div class="k">Open decisions ({len(open_)})</div><ul>'
+                   + "".join(f"<li>{_md(t)}</li>" for t in open_) + "</ul></div>")
+    if done:
+        out.append(f"<details><summary>{len(done)} decision(s) taken</summary><ul>"
+                   + "".join(f"<li>{_md(t)}</li>" for t in done) + "</ul></details>")
+    if rules:
+        out.append(f"<details><summary>{len(rules)} ◇ rule(s)</summary><ul>"
+                   + "".join(f"<li>{_md(r)}</li>" for r in rules) + "</ul></details>")
+    links = f'<a href="{_href(d.path)}">pre-spec</a>'
     if nb:
-        links += f' <a href="{href(d.path.parent / nb)}">notebook</a>'
-    task = ("Execute this step per AGENTS.md 'Executing a confirmed step'; return one Author Brief."
-            if d.meta.get("state") != "draft" else
-            "Draft its §0 decisions and stop with an Author Brief.")
-    prompt = f"Repo: {ROOT}\nBranch: {branch}\nPre-spec: {d.rel}\n{task}"
-    return (f'<div class="card"><button data-p="{e(prompt, quote=True)}" onclick="navigator.clipboard.writeText'
-            f'(this.dataset.p)">Copy prompt</button><b>Step {e(str(d.meta.get("step", "?")))}: {e(d.title)}</b> '
-            f'<span class="b">{e(d.meta.get("state", ""))}</span><br>{e(outcome)}'
-            + (f'<ul>{"".join(f"<li>{e(r)}</li>" for r in rules)}</ul>' if rules else "<br>")
-            + f"{links}</div>")
+        links += f' · <a href="{_href(d.path.parent / nb)}">notebook</a>'
+    return "\n".join(out) + f'<div class="mut">{links}</div></div>'
+
+
+def _story_card(head: str, rows: list[list[str]], specs: list[Doc], branch: str,
+                ev: dict[str, tuple[str, str]], line_dir: Path) -> str:
+    tags = list(dict.fromkeys(r[1] for r in rows if len(r) > 1 and r[1]))
+    tags += [f"step {d.meta.get('step', '?')} {d.meta['state']}" for d in specs if d.meta.get("state") in ACTIVE]
+    if not tags:
+        tags = ["recorded" if specs else "planned"]
+    out = [f'<div class="card">{head} {"".join(_tag(t) for t in tags)}']
+    for r in rows:
+        r = r + [""] * (4 - len(r))
+        out.append(f'<div class="row">{_tag(r[1])} <b>{_md(r[0])}</b>: {_md(r[2])}'
+                   f"{_evidence(_refs(r[3]), ev, line_dir)}</div>")
+    out += [_spec_card(d, branch, ev) for d in specs]
+    return "\n".join(out) + "</div>"
+
+
+def _line(ch: Doc, docs: list[Doc], cfg: dict, errs: list[str]) -> str:
+    e = html.escape
+    line_dir, state = ch.path.parent, ch.meta.get("state", "")
+    slug, branch = line_dir.name, ch.meta.get("branch", "—")
+    specs = sorted((d for d in docs if d.meta.get("type") == "prespec" and d.path.parent == line_dir),
+                   key=lambda d: (_step(d), d.rel))
+    parts, rows, ev = outline_parts(line_dir), charter_rows(ch.body), evidence(line_dir)
+    counts = ", ".join(f"{n} {s}" for s in cfg["types"]["prespec"]["states"]
+                       if (n := sum(d.meta.get("state") == s for d in specs)))
+    bad = [x for x in errs if x.startswith((f"docs/lines/{slug}/", f"docs/lines/{slug}:"))]
+    open_ = [(d, t) for d in specs for t in open_decisions(d.body)]
+    active = [d for d in specs if d.meta.get("state") in ACTIVE]
+    out = [f'<details class="line" id="{e(slug)}"{"" if state in ("complete", "stopped") else " open"}><summary>'
+           f'<h2>{e(ch.title)}</h2> {_tag(state)} <span class="tag">{e(branch)}</span> '
+           f'<span class="mut">updated {e(ch.meta.get("updated", ""))} · {e(counts or "no pre-specs")}</span>'
+           + (f" {_tag(f'{len(bad)} problem(s)')}" if bad else "")
+           + f'<div class="mut">{_md(ch.meta.get("summary", ""))}</div></summary>',
+           "<h3>Current state</h3><div class=\"grid\">"]
+    if q := _para(ch.body, "Question"):
+        out.append(f'<div class="card"><div class="k">Question</div>{_md(q)}</div>')
+    if s := _para(ch.body, "State"):
+        out.append(f'<div class="card"><div class="k">Where it stands</div>{_md(s)}</div>')
+    nxt, nxt_items = _para(ch.body, "Next"), _bullets_after(ch.body, "Next")
+    if nxt or nxt_items:
+        out.append(f'<div class="card"><div class="k">Next</div>{_md(nxt)}'
+                   + (f'<ul>{"".join(f"<li>{_md(b)}</li>" for b in nxt_items)}</ul>' if nxt_items else "")
+                   + "</div>")
+    out.append('<div class="card"><div class="k">Active steps</div>' + (
+        "<ul>" + "".join(f'<li>{_tag(d.meta["state"])} Step {e(str(d.meta.get("step", "?")))}: {e(d.title.removesuffix(" (Pre-Specification)"))}</li>'
+                         for d in active) + "</ul>" if active else "None.") + "</div>")
+    out.append(f'<div class="card"><div class="k">Open decisions ({len(open_)})</div>' + (
+        "<ul>" + "".join(f'<li>Step {e(str(d.meta.get("step", "?")))}: {_md(t)} <a href="{_href(d.path)}">pre-spec</a></li>'
+                         for d, t in open_) + "</ul>" if open_ else "None: every §0 item is decided.") + "</div>")
+    if bad:
+        out.append('<div class="card"><div class="k">docs.py check problems</div><ul>'
+                   + "".join(f"<li>{e(x)}</li>" for x in bad) + "</ul></div>")
+    out.append("</div>")
+    spec_at = {}
+    for d in specs:
+        spec_at.setdefault(part_index(d.meta.get("part", ""), parts), []).append(d)
+    row_at = {}
+    for r in rows:
+        row_at.setdefault(part_index(r[0].split(":")[0].strip(), parts), []).append(r)
+    if parts or rows or specs:
+        out.append("<h3>Storylines</h3>")
+    for i, p in enumerate(parts):
+        p = p + [""] * (3 - len(p))
+        head = (f"<b>{_md(p[0])}</b> <span class=\"mut\">{_md(p[1])}"
+                + (f" · identifies: {_md(p[2])}" if p[2] else "") + "</span>")
+        out.append(_story_card(head, row_at.get(i, []), spec_at.get(i, []), branch, ev, line_dir))
+    if row_at.get(None) or spec_at.get(None):
+        out.append(_story_card("<b>Other storylines</b> <span class=\"mut\">no matching part in outline.md</span>",
+                               row_at.get(None, []), spec_at.get(None, []), branch, ev, line_dir))
+    return "\n".join(out) + "</details>"
 
 
 def render_board(cfg: dict) -> str:
@@ -495,34 +678,13 @@ def render_board(cfg: dict) -> str:
     lines_dir = ROOT / cfg["lines"]
     charters = sorted((d for d in docs if d.meta.get("type") == "charter" and d.path.parent.parent == lines_dir),
                       key=lambda d: (order.get(d.meta.get("state"), 99), d.path.parent.name))
-    out = [f"<!doctype html><meta charset=utf-8><title>Story board</title><style>{CSS}</style><h1>Story board</h1>"]
-    for ch in charters:
-        slug, branch = ch.path.parent.name, ch.meta.get("branch", "—")
-        specs = sorted((d for d in docs if d.meta.get("type") == "prespec" and d.path.parent == ch.path.parent),
-                       key=lambda d: (_step(d), d.rel))
-        counts = ", ".join(f"{n} {s}" for s in cfg["types"]["prespec"]["states"]
-                           if (n := sum(d.meta.get("state") == s for d in specs)))
-        bad = [x for x in errs if x.startswith((f"docs/lines/{slug}/", f"docs/lines/{slug}:"))]
-        out.append(f'<h2>{e(ch.title)} <span class="b">{e(ch.meta.get("state", ""))}</span> '
-                   f'<span class="b">{e(branch)}</span> <span class="b">updated {e(ch.meta.get("updated", ""))}</span> '
-                   f'<span class="b">{e(counts or "no pre-specs")}</span>'
-                   + (f' <span class="b warn" title="{e(chr(10).join(bad), quote=True)}">{len(bad)} problem(s)</span>'
-                      if bad else "") + "</h2>")
-        parts = outline_parts(ch.path.parent)
-        groups: dict[int | None, list[Doc]] = {}
-        for d in specs:
-            groups.setdefault(part_index(d.meta.get("part", ""), parts), []).append(d)
-        open_ = [(d, i) for d in specs for i in open_decisions(d.body)]
-        out.append("<h3>Open decisions</h3>" + ("<ul>" + "".join(
-            f'<li>Step {e(str(d.meta.get("step", "?")))}, {e(d.meta.get("part") or "unassigned")}: {e(i)} '
-            f'<a href="{e(Path(os.path.relpath(d.path, ROOT / "output")).as_posix())}">pre-spec</a></li>'
-            for d, i in open_) + "</ul>" if open_ else "<p>None.</p>"))
-        for i, label in [*enumerate(parts), (None, ("Unassigned", ""))]:
-            label = label if isinstance(label, tuple) else (label, "")
-            if i in groups:
-                out.append(f'<h3>{e(label[0])} <span class="role">{e(label[1])}</span></h3>'
-                           + "".join(_spec_card(d, branch) for d in groups[i]))
-    return "\n".join(out)
+    nav = " · ".join(f'<a href="#{e(c.path.parent.name)}">{e(c.title)}</a> {_tag(c.meta.get("state", ""))}'
+                     for c in charters)
+    return "\n".join([f"<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\">"
+                      f"<title>Story board</title><style>{CSS}</style><h1>Story board</h1>"
+                      f'<p class="mut">Generated {dt.date.today()} by <code>scripts/docs.py board</code> from the '
+                      f"line charters, outlines, results pages and pre-specs. Read-only: edit the Markdown.</p>"
+                      f"<p>{nav}</p>", *(_line(c, docs, cfg, errs) for c in charters)])
 
 
 def cmd_board(cfg: dict) -> int:
