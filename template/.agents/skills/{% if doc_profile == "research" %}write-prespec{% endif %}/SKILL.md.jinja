@@ -14,7 +14,7 @@ Pre-specification is a hard rule in `AGENTS.md`; doc metadata and life cycle are
    ```bash
    python scripts/docs.py new prespec <slug> <name> --title "<Title>"
    ```
-   This creates `docs/lines/<slug>/prespec-<name>.md` from `docs/templates/prespec.md` with the next `step` number.
+   This creates `docs/lines/<slug>/prespec-<name>.md` from `docs/templates/prespec.md` with the next `step` number. Optionally set `part:` in its front matter to the start of a Part cell in the line's `outline.md` Structure table (`python scripts/docs.py board` groups steps by it).
 3. **Draft sections 0–4 before anything loads an outcome:**
    - **§0 Decisions for the author:** list every open choice with a recommended option and plain-language reasoning.
    - **§1 Questions:** block by block.

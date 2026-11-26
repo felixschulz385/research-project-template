@@ -1,7 +1,7 @@
 ---
 type: rule
 state: current
-updated: 2026-11-23
+updated: 2026-11-26
 area: workflow
 applies: always
 summary: "AGENTS.md holds rules and pointers for coding agents; its state table is generated; CLAUDE.md imports it"
@@ -21,6 +21,7 @@ every session, so it holds rules and pointers only:
 | Hard rules | restricted data, pre-specification, commit and branch policy |
 | Environment | machines, network limits, the environment, the data root |
 | Data pipeline | how a source is added, the CLI, cross-source rules |
+| Executing a confirmed step | what an agent does alone once a pre-spec is confirmed, when it stops, and the Author Brief |
 | Analysis | the specification module, one module per line, notebooks |
 | Docs conventions | a pointer to `docs/conventions.md` and the rules agents most often need |
 

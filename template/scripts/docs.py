@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Keep the documentation scaffold consistent: check, index, new.
+"""Keep the documentation scaffold consistent: check, index, board, new.
 
     python scripts/docs.py check        # metadata, links, staleness, generated blocks
     python scripts/docs.py index        # rewrite every generated block in place
+    python scripts/docs.py board        # read-only story board: output/board.html
     python scripts/docs.py new line <slug> --title "..."
     python scripts/docs.py new prespec <line> <name>    # prespec-<name>.md, next step number
     python scripts/docs.py new note <line> <name>       # notes/<name>.md
@@ -26,6 +27,7 @@ starts with a front-matter block::
     summary: "One line: what it is, or what came out"
     line: example              # required under docs/lines/<slug>/, equal to <slug>
     depends_on: [results.md]   # optional: paths relative to this file
+    part: "Lead 3"             # optional, pre-specs: start of a Part cell in outline.md's Structure table
     ---
 
 Only flat ``key: value`` pairs and inline lists ``[a, b]`` are read.
@@ -54,6 +56,8 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import html
+import os
 import re
 import subprocess
 import sys
@@ -422,6 +426,113 @@ def cmd_index(cfg: dict) -> int:
     return 0
 
 
+# -- board ------------------------------------------------------------------------------------
+
+DECIDED_RE = re.compile(r"\*\*Decided.*?\d{4}-\d{2}-\d{2}", re.S)
+ITEM_RE = re.compile(r"^\d+\. ", re.M)
+CSS = """body{font:15px/1.45 system-ui,sans-serif;max-width:60rem;margin:1rem auto;padding:0 1rem;
+background:#fff;color:#222}h1,h2,h3{margin:1.2em 0 .3em}.b{border:1px solid #8886;border-radius:4px;
+padding:0 .4em;font-size:.85em}.warn{background:#fc03;border-color:#c80}.card{border:1px solid #8886;
+border-radius:6px;padding:.5em .8em;margin:.5em 0}.role{opacity:.7}button{float:right}
+@media(prefers-color-scheme:dark){body{background:#181818;color:#ddd}a{color:#8cf}}"""
+
+
+def _section(body: str, num: int) -> str:
+    m = re.search(rf"^## {num}\. .*?\n(.*?)(?=^## |\Z)", body, re.S | re.M)
+    return m.group(1) if m else ""
+
+
+def open_decisions(body: str) -> list[str]:
+    """Numbered items of '## 0.' with no '**Decided' marker followed by a date."""
+    parts = ITEM_RE.split(_section(body, 0))[1:]
+    return [" ".join(p.split()) for p in parts if not DECIDED_RE.search(p)]
+
+
+def outline_parts(line_dir: Path) -> list[tuple[str, str]]:
+    """(Part, Role) rows of the outline's '## Structure' table."""
+    f = line_dir / "outline.md"
+    m = re.search(r"^## Structure\n(.*?)(?=^## |\Z)", f.read_text(encoding="utf-8") if f.exists() else "",
+                  re.S | re.M)
+    rows = [[c.strip() for c in r.strip().strip("|").split("|")] for r in (m.group(1) if m else "").splitlines()
+            if r.startswith("|")]
+    return [(r[0], r[1] if len(r) > 1 else "") for r in rows[2:] if r]
+
+
+def part_index(label: str, parts: list[tuple[str, str]]) -> int | None:
+    """Index of the first Part cell starting with ``label`` (None if no label or no match)."""
+    return next((i for i, (p, _) in enumerate(parts) if label and p.lower().startswith(label.lower())), None)
+
+
+def _spec_card(d: Doc, branch: str) -> str:
+    e = html.escape
+    m = re.search(r"\*\*Outcome in one line:\*\*[ \t]*(.+)", d.body)
+    outcome = m.group(1).strip() if m and not m.group(1).startswith("(") else d.meta.get("summary", "")
+    rules = [r.split("\n")[0] for r in re.findall(r"^- (.+)$", _section(d.body, 4), re.M)]
+    nb = next((x for x in LINK_RE.findall(d.body) if x.endswith(".ipynb")), None)
+
+    def href(p: Path) -> str:
+        return e(Path(os.path.relpath(p, ROOT / "output")).as_posix())
+
+    links = f'<a href="{href(d.path)}">pre-spec</a>'
+    if nb:
+        links += f' <a href="{href(d.path.parent / nb)}">notebook</a>'
+    task = ("Execute this step per AGENTS.md 'Executing a confirmed step'; return one Author Brief."
+            if d.meta.get("state") != "draft" else
+            "Draft its §0 decisions and stop with an Author Brief.")
+    prompt = f"Repo: {ROOT}\nBranch: {branch}\nPre-spec: {d.rel}\n{task}"
+    return (f'<div class="card"><button data-p="{e(prompt, quote=True)}" onclick="navigator.clipboard.writeText'
+            f'(this.dataset.p)">Copy prompt</button><b>Step {e(str(d.meta.get("step", "?")))}: {e(d.title)}</b> '
+            f'<span class="b">{e(d.meta.get("state", ""))}</span><br>{e(outcome)}'
+            + (f'<ul>{"".join(f"<li>{e(r)}</li>" for r in rules)}</ul>' if rules else "<br>")
+            + f"{links}</div>")
+
+
+def render_board(cfg: dict) -> str:
+    e = html.escape
+    docs = docs_under_root(cfg)
+    errs = check_meta(docs, cfg) + check_links(cfg) + check_depends(docs)
+    order = {s: i for i, s in enumerate(cfg["types"]["charter"]["states"])}
+    lines_dir = ROOT / cfg["lines"]
+    charters = sorted((d for d in docs if d.meta.get("type") == "charter" and d.path.parent.parent == lines_dir),
+                      key=lambda d: (order.get(d.meta.get("state"), 99), d.path.parent.name))
+    out = [f"<!doctype html><meta charset=utf-8><title>Story board</title><style>{CSS}</style><h1>Story board</h1>"]
+    for ch in charters:
+        slug, branch = ch.path.parent.name, ch.meta.get("branch", "—")
+        specs = sorted((d for d in docs if d.meta.get("type") == "prespec" and d.path.parent == ch.path.parent),
+                       key=lambda d: (_step(d), d.rel))
+        counts = ", ".join(f"{n} {s}" for s in cfg["types"]["prespec"]["states"]
+                           if (n := sum(d.meta.get("state") == s for d in specs)))
+        bad = [x for x in errs if x.startswith((f"docs/lines/{slug}/", f"docs/lines/{slug}:"))]
+        out.append(f'<h2>{e(ch.title)} <span class="b">{e(ch.meta.get("state", ""))}</span> '
+                   f'<span class="b">{e(branch)}</span> <span class="b">updated {e(ch.meta.get("updated", ""))}</span> '
+                   f'<span class="b">{e(counts or "no pre-specs")}</span>'
+                   + (f' <span class="b warn" title="{e(chr(10).join(bad), quote=True)}">{len(bad)} problem(s)</span>'
+                      if bad else "") + "</h2>")
+        parts = outline_parts(ch.path.parent)
+        groups: dict[int | None, list[Doc]] = {}
+        for d in specs:
+            groups.setdefault(part_index(d.meta.get("part", ""), parts), []).append(d)
+        open_ = [(d, i) for d in specs for i in open_decisions(d.body)]
+        out.append("<h3>Open decisions</h3>" + ("<ul>" + "".join(
+            f'<li>Step {e(str(d.meta.get("step", "?")))}, {e(d.meta.get("part") or "unassigned")}: {e(i)} '
+            f'<a href="{e(Path(os.path.relpath(d.path, ROOT / "output")).as_posix())}">pre-spec</a></li>'
+            for d, i in open_) + "</ul>" if open_ else "<p>None.</p>"))
+        for i, label in [*enumerate(parts), (None, ("Unassigned", ""))]:
+            label = label if isinstance(label, tuple) else (label, "")
+            if i in groups:
+                out.append(f'<h3>{e(label[0])} <span class="role">{e(label[1])}</span></h3>'
+                           + "".join(_spec_card(d, branch) for d in groups[i]))
+    return "\n".join(out)
+
+
+def cmd_board(cfg: dict) -> int:
+    dest = ROOT / "output" / "board.html"
+    dest.parent.mkdir(exist_ok=True)
+    dest.write_text(render_board(cfg), encoding="utf-8")
+    print(dest)
+    return 0
+
+
 # -- new --------------------------------------------------------------------------------------
 
 def _fill(template: Path, dest: Path, **kw) -> None:
@@ -492,6 +603,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check", help="metadata, links, staleness, generated blocks")
     sub.add_parser("index", help="rewrite the generated blocks")
+    sub.add_parser("board", help="read-only story board: output/board.html")
     n = sub.add_parser("new", help="a new doc from its template")
     n.add_argument("kind", help="line, prespec, note, source, design, or any template in docs/templates")
     n.add_argument("name", help="line slug, source key or design topic")
@@ -506,6 +618,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_check(cfg)
     if a.cmd == "index":
         return cmd_index(cfg)
+    if a.cmd == "board":
+        return cmd_board(cfg)
     return cmd_new(cfg, a)
 
 

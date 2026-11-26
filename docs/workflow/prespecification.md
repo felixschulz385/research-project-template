@@ -1,7 +1,7 @@
 ---
 type: rule
 state: current
-updated: 2026-11-16
+updated: 2026-11-26
 area: workflow
 applies: research profile
 summary: "Each step's rules are written and confirmed before it loads an outcome; changes go through a dated change log"
@@ -55,7 +55,9 @@ the author as much as by a reader. Naming pre-specs by step number made "step 4"
 ## How
 
 `python scripts/docs.py new prespec <slug> <name>` creates `prespec-<name>.md` with the next
-step number; `new results <slug>`, `new outline <slug>`.
+step number; `new results <slug>`, `new outline <slug>`. An optional `part:` field names the start
+of a Part cell in the line's `outline.md` Structure table; `python scripts/docs.py board` groups
+the steps by it and lists their open §0 decisions in `output/board.html`.
 
 ## Per-project choices
 

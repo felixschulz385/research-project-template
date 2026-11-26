@@ -5,6 +5,9 @@ scratch_nobackup/
 # Restricted data: figures and files that show restricted records
 restricted/
 
+# Generated story board (python scripts/docs.py board)
+output/board.html
+
 # Logs
 /log
 *.log

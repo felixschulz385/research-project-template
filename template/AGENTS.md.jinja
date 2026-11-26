@@ -83,9 +83,39 @@ index`; edit a charter, not this table. Each line's next step is in its charter.
 - **Stata:** notebooks that start Stata use `config.init(edition, splash=False)`; the pre-commit
   hook blocks licence lines; fix with `python .githooks/scrub-stata-license.py <notebook>`.
 
+{% if doc_profile == 'research' -%}
+## Executing a confirmed step
+
+- **Autonomous once a pre-spec is `confirmed`:** implement, unit tests and placebo, `ruff check .`
+  and `python scripts/docs.py check`, run or submit the step's own fits and notebook, record the
+  outcomes in the pre-spec's §5 and `results.md` (`state: recorded`), then write one Author Brief.
+  No intermediate check-ins; routine engineering choices are made silently unless they touch a ◇
+  rule. Concise reporting never means splitting a confirmed step into turns.
+- **Stop and ask only for:** (1) design judgment: drafting or amending a pre-spec (sample, fixed
+  effects, clustering, ◇ rules), an ambiguous clause before the first fit, a framing call
+  (`outline.md`); (2) surprises: a ◇ G construction check fails, an unexpected sample drop or
+  coding break, a failed placebo; (3) irreversible or shared actions: commit or push, `hpc sync`,
+  deleting data or outputs, and any cluster job beyond the confirmed step's own fits and notebook
+  (panel rebuilds, `data preprocess|assemble|fetch`).
+- **Author Brief** (after a completed step and at every stop; a section with nothing to say says
+  "None" or "n/a"):
+  1. Context: the outline part, lead or claim the step serves, the motivating evidence (E#),
+     links to the pre-spec and notebook.
+  2. Gates and headline estimates: ◇ pass, fail or not detectable; point estimates with SE or p;
+     N as units × periods.
+  3. Anomalies and pre-spec audit: data quirks, sample drops, failed placebos, change-log
+     entries ("None" if clean).
+  4. Decisions: what is locked upstream; every open decision now, each with its stake, the
+     options with their econometric cost, a recommendation and its expected effect on the story;
+     which downstream step depends on it.
+  5. One line: skipped steps and risks.
+
+{% endif -%}
 ## Docs conventions
 
 The rules are in [`docs/conventions.md`](docs/conventions.md): docs by line of work, front
 matter on every doc, generated tables (`python scripts/docs.py index`), `depends_on` for derived
 docs, and `python scripts/docs.py check` in the pre-commit hook and CI. Bump a doc's `updated`
 when a change is of substance.
+`python scripts/docs.py board` writes the read-only story board `output/board.html`
+(open decisions, steps by outline part, a copy-prompt button per pre-spec).

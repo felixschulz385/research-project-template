@@ -5,6 +5,7 @@ updated: {{date}}
 line: {{line}}
 step: {{step}}
 summary: "Step {{step}}: what this step tests"
+# part: "Lead 3"   (optional) start of a Part cell in the line outline.md Structure table; groups the step on `docs.py board`
 ---
 
 # {{title}} (Pre-Specification)
