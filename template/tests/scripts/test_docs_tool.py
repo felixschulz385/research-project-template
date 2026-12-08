@@ -149,3 +149,21 @@ def test_board_writes_escaped_html(repo: Path):
     assert r.returncode == 0, r.stderr
     page = (repo / "output" / "board.html").read_text()
     assert "a &lt; b" in page and "a < b" not in page and "Other storylines" in page
+
+
+def test_index_lists_a_conflicted_doc_once(repo: Path):
+    """During a merge, git ls-files lists a conflicted file once per stage; index must not."""
+    g = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                  cwd=repo, check=True, capture_output=True)
+    _run(repo, "new", "line", "demo", "--title", "Demo line")
+    _run(repo, "new", "note", "demo", "first check")
+    _run(repo, "index")
+    g("add", "-A"); g("commit", "-qm", "base"); g("branch", "side")
+    note = repo / "docs/lines/demo/notes/first-check.md"
+    note.write_text(note.read_text() + "\nmain\n"); g("commit", "-qam", "main")
+    g("checkout", "-q", "side")
+    note.write_text(note.read_text() + "\nside\n"); g("commit", "-qam", "side")
+    g("checkout", "-q", "-")
+    assert subprocess.run(["git", "merge", "side"], cwd=repo, capture_output=True).returncode != 0
+    assert _run(repo, "index").returncode == 0
+    assert (repo / "docs/lines/demo/README.md").read_text().count("(notes/first-check.md)") == 1

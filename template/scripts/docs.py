@@ -138,9 +138,14 @@ def read_doc(path: Path) -> Doc:
 
 def tracked_md(cfg: dict) -> list[Path]:
     """Markdown files git tracks (or would: untracked but not ignored)."""
-    out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.md"],
-                         cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
-    return [ROOT / p for p in out if (ROOT / p).exists()]
+    return [ROOT / p for p in _ls_files("*.md") if (ROOT / p).exists()]
+
+
+def _ls_files(pattern: str) -> list[str]:
+    """``git ls-files`` paths, each once: during a merge a conflicted file is listed per stage."""
+    out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", pattern],
+                         cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    return list(dict.fromkeys(out.splitlines()))
 
 
 def docs_under_root(cfg: dict) -> list[Doc]:
@@ -354,9 +359,7 @@ def check_notebook_links(cfg: dict) -> list[str]:
     import json
     errs = []
     dirs = [ROOT / d for d in cfg["notebooks"]]
-    out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.ipynb"],
-                         cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
-    for rel in out:
+    for rel in _ls_files("*.ipynb"):
         p = ROOT / rel
         if not p.exists() or not any(d in p.parents for d in dirs):
             continue
