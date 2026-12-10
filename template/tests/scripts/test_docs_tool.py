@@ -151,6 +151,25 @@ def test_board_writes_escaped_html(repo: Path):
     assert "a &lt; b" in page and "a < b" not in page and "Other storylines" in page
 
 
+def test_board_overview_needs_the_author(repo: Path):
+    _run(repo, "new", "line", "demo", "--title", "Demo line")
+    ch = repo / "docs/lines/demo/README.md"
+    assert "**Needs the author.** None." in ch.read_text()
+
+    def needs() -> str:
+        assert _run(repo, "board").returncode == 0
+        page = (repo / "output" / "board.html").read_text()
+        return page.split("<h3>What needs you</h3>")[1].split("<h3>The story so far</h3>")[0]
+
+    assert "Nothing: no open decisions." in needs()
+    ch.write_text(ch.read_text().replace(
+        "**Needs the author.** None.", "**Needs the author.** Two choices before the first fit:\n\n"
+        "- which sample\n  to use\n- clustering level\n"))
+    got = needs()
+    assert "Demo line" in got and "<li>which sample to use</li>" in got and "<li>clustering level</li>" in got
+    assert "<!--" not in got
+
+
 def test_index_lists_a_conflicted_doc_once(repo: Path):
     """During a merge, git ls-files lists a conflicted file once per stage; index must not."""
     g = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a],

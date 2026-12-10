@@ -18,7 +18,11 @@ summary: "One line: the question, and once there is one, the answer"
 
 **Scope.** What it covers and what it deliberately leaves out.
 
-**State.** Where it stands, in one or two sentences. **Next:** the next concrete step.
+**State.** Where it stands, in one or two sentences, in plain words. **Next:** the next concrete step.
+
+**Needs the author.** None.
+<!-- Or one bullet per open decision, in plain words, each linking its pre-spec. Written when an
+     agent stops for a decision, cleared once it is answered. The story board lists it. -->
 
 **Branch.** `line/{{line}}`, from `main`. Merged into `main` when the line completes.
 

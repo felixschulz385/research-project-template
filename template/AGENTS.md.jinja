@@ -32,14 +32,17 @@ index`; edit a charter, not this table. Each line's next step is in its charter.
   change them only through the pre-spec's change log, never after seeing a result the change
   could be fitted to.
 {%- endif %}
-- Commit only when asked. Branches and worktrees: see the next section.
+- **Commits:** an agent commits on its own branch (`line/<slug>` or an agent branch), in its own
+  worktree, when a step is done and at every stop, with a message that says what changed and
+  why. It never commits on `main`, never merges into `main`, never pushes, and never rewrites
+  history without being asked. Branches and worktrees: see the next section.
 
 ## Branches and worktrees
 
 - **The main checkout stays on `main` and clean.** Do no work there except documentation.
 - **One worktree per active line of work:** `../{{ package }}-<slug>` on `line/<slug>`
-  (`git worktree add ../{{ package }}-<slug> -b line/<slug> main`). Claude works there. The
-  sandbox blocks `git worktree add|remove` from an agent; run them yourself, bare.
+  (`git worktree add ../{{ package }}-<slug> -b line/<slug> main`). The agent creates and
+  removes worktrees itself and works there.
 - **A second agent (e.g. Gemini) gets its own worktree per line:** `../{{ package }}-<slug>-gemini`,
   with branches `gemini/<slug>-<task>` cut from `line/<slug>`. An agent never switches branches
   in a worktree it does not own, and never works in another agent's tree.
@@ -88,29 +91,46 @@ index`; edit a charter, not this table. Each line's next step is in its charter.
 
 - **Autonomous once a pre-spec is `confirmed`:** implement, unit tests and placebo, `ruff check .`
   and `python scripts/docs.py check`, run or submit the step's own fits and notebook, record the
-  outcomes in the pre-spec's §5 and `results.md` (`state: recorded`), then write one Author Brief.
-  No intermediate check-ins; routine engineering choices are made silently unless they touch a ◇
-  rule. Concise reporting never means splitting a confirmed step into turns.
+  outcomes in the pre-spec's §5 and `results.md` (`state: recorded`), commit on the line's
+  branch, then send one report (next section). No intermediate check-ins; routine engineering
+  choices are made silently unless they touch a ◇ rule. Concise reporting never means
+  splitting a confirmed step into turns.
 - **Stop and ask only for:** (1) design judgment: drafting or amending a pre-spec (sample, fixed
   effects, clustering, ◇ rules), an ambiguous clause before the first fit, a framing call
-  (`outline.md`); (2) surprises: a ◇ G construction check fails, an unexpected sample drop or
-  coding break, a failed placebo; (3) irreversible or shared actions: commit or push, `hpc sync`,
-  deleting data or outputs, and any cluster job beyond the confirmed step's own fits and notebook
-  (panel rebuilds, `data preprocess|assemble|fetch`).
-- **Author Brief** (after a completed step and at every stop; a section with nothing to say says
-  "None" or "n/a"):
-  1. Context: the outline part, lead or claim the step serves, the motivating evidence (E#),
-     links to the pre-spec and notebook.
-  2. Gates and headline estimates: ◇ pass, fail or not detectable; point estimates with SE or p;
-     N as units × periods.
-  3. Anomalies and pre-spec audit: data quirks, sample drops, failed placebos, change-log
-     entries ("None" if clean).
-  4. Decisions: what is locked upstream; every open decision now, each with its stake, the
-     options with their econometric cost, a recommendation and its expected effect on the story;
-     which downstream step depends on it.
-  5. One line: skipped steps and risks.
+  (`outline.md`); (2) surprises: a construction check fails, an unexpected sample drop or
+  coding break, a failed placebo; (3) irreversible or shared actions: push, merge into `main`,
+  `hpc sync`, deleting data or outputs, and any cluster job beyond the confirmed step's own fits
+  and notebook (panel rebuilds, `data preprocess|assemble|fetch`).
+- **Record, don't report:** gate results, the pre-spec audit, anomalies and skipped steps go in
+  §5 and `results.md`; the report links to them.
 
 {% endif -%}
+## Reporting to the author
+
+The author is contacted for two reasons only: a decision only they can make, or a finished
+piece of work. Every report, after a step and at every stop, has this shape, about 200 words
+before "Details":
+
+1. **Where we are:** the paper's question, the line, and the question this step answers.
+2. **What we found:** the answer in words first, then the estimate that carries it (point, SE
+   or CI, N as units × periods). "Nothing yet" if no result.
+3. **What it means for the paper:** which claim it supports, changes or leaves open.
+4. **What I need from you:** "Nothing", or every open decision at once, each with its
+   background, the options and what each costs, the recommendation, and the result to expect.
+5. **Details:** links to the pre-spec, notebook and `results.md`; one line per anomaly or
+   skipped step.
+
+When a report asks for decisions, write them also into the charter's "**Needs the author.**"
+paragraph (one bullet each, plain words, linking the pre-spec) and set it back to "None." once
+they are answered; the story board lists it. Mark each answered §0 item "**Decided
+YYYY-MM-DD**".
+
+Plain words throughout: an internal label (◇ G4, block H2, E1, step 6) never stands alone; say
+what it is, with the label in parentheses only when the author needs it to find the file. The
+same holds for status lines: a charter's `summary` and "State" paragraph say what the line asks
+and what is known, not which blocks are done.
+
+
 ## Docs conventions
 
 The rules are in [`docs/conventions.md`](docs/conventions.md): docs by line of work, front

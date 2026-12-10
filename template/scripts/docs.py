@@ -576,8 +576,9 @@ def _spec_card(d: Doc, branch: str, ev: dict[str, tuple[str, str]]) -> str:
     refs = own_evidence(d, ev)
     out = ['<div class="step">']
     if state in ACTIVE:
-        task = ("Execute this step per AGENTS.md 'Executing a confirmed step'; return one Author Brief."
-                if state != "draft" else "Draft its §0 decisions and stop with an Author Brief.")
+        report = "report per AGENTS.md 'Reporting to the author'."
+        task = (f"Execute this step per AGENTS.md 'Executing a confirmed step'; {report}"
+                if state != "draft" else f"Draft its §0 decisions and stop; {report}")
         prompt = f"Repo: {ROOT}\nBranch: {branch}\nPre-spec: {d.rel}\n{task}"
         out.append(f'<button data-p="{e(prompt, quote=True)}" onclick="navigator.clipboard.writeText'
                    f'(this.dataset.p);this.textContent=\'Copied\'">Copy prompt</button>')
@@ -673,6 +674,43 @@ def _line(ch: Doc, docs: list[Doc], cfg: dict, errs: list[str]) -> str:
     return "\n".join(out) + "</details>"
 
 
+def _overview(charters: list[Doc], docs: list[Doc]) -> str:
+    """Top of the board: what each running line needs from the author (its charter's 'Needs the
+    author' paragraph; without one, a count of the draft pre-specs' undecided items), then one
+    card per line that is not stopped, with its question and where it stands."""
+    e = html.escape
+    need = []
+    for c in charters:
+        if c.meta.get("state") in ("complete", "stopped"):
+            continue
+        head = f'<a href="#{e(c.path.parent.name)}"><b>{e(c.title)}</b></a>'
+        txt = re.sub(r"<!--.*?-->", "", _para(c.body, "Needs the author"), flags=re.S).strip()
+        items = _bullets_after(c.body, "Needs the author")
+        if txt or items:
+            if items or txt.lower().rstrip(".") != "none":
+                need.append(f"<li>{head}: {_md(txt)}"
+                            + (f"<ul>{''.join(f'<li>{_md(b)}</li>' for b in items)}</ul>" if items else "")
+                            + "</li>")
+            continue
+        n = sum(len(open_decisions(d.body)) for d in docs if d.meta.get("type") == "prespec"
+                and d.path.parent == c.path.parent and d.meta.get("state") == "draft")
+        if n:
+            need.append(f'<li>{head}: <span class="mut">not stated in the charter; its draft pre-specs '
+                        f'have {n} item(s) without a "Decided" marker.</span></li>')
+    out = ["<h3>What needs you</h3>",
+           '<div class="card">' + (f"<ul>{''.join(need)}</ul>" if need else "Nothing: no open decisions.") + "</div>",
+           '<h3>The story so far</h3><div class="grid">']
+    for c in charters:
+        if c.meta.get("state") == "stopped":
+            continue
+        q, s = _para(c.body, "Question"), _para(c.body, "State") or c.meta.get("summary", "")
+        out.append(f'<div class="card"><a href="#{e(c.path.parent.name)}"><b>{e(c.title)}</b></a> '
+                   f'{_tag(c.meta.get("state", ""))}'
+                   + (f'<div class="k">Question</div>{_md(q)}' if q else "")
+                   + f'<div class="k">Where it stands</div>{_md(s)}</div>')
+    return "\n".join(out) + "</div><h3>Lines in detail</h3>"
+
+
 def render_board(cfg: dict) -> str:
     e = html.escape
     docs = docs_under_root(cfg)
@@ -687,7 +725,7 @@ def render_board(cfg: dict) -> str:
                       f"<title>Story board</title><style>{CSS}</style><h1>Story board</h1>"
                       f'<p class="mut">Generated {dt.date.today()} by <code>scripts/docs.py board</code> from the '
                       f"line charters, outlines, results pages and pre-specs. Read-only: edit the Markdown.</p>"
-                      f"<p>{nav}</p>", *(_line(c, docs, cfg, errs) for c in charters)])
+                      f"<p>{nav}</p>", _overview(charters, docs), *(_line(c, docs, cfg, errs) for c in charters)])
 
 
 def cmd_board(cfg: dict) -> int:

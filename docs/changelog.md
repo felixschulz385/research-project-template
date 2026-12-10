@@ -1,12 +1,21 @@
 ---
 type: index
 state: current
-updated: 2026-11-24
+updated: 2026-12-10
 summary: "What changed in the template, and why"
 ---
 
 # Changelog
 
+- **2026-12-10.** Reports to the author get one plain shape (AGENTS.md "Reporting to the
+  author": where we are, what we found, what it means for the paper, what I need from you,
+  details), replacing the Author Brief; gate results and audits go to the record, not the
+  report. Agents commit on their own branch at the end of a step and create worktrees
+  themselves (never `main`, never push). Charter summaries are written in plain words
+  (`docs/conventions.md`), and the charter gains a "**Needs the author.**" paragraph. The
+  board opens with "What needs you" (from that paragraph) and "The story so far".
+  Learned in growth-and-temperature: the author lost the thread among gate codes and
+  check-ins that were not decisions.
 - **2026-11-24.** Recorded the planned move from conda to pixi as a proposed rule,
   `docs/repository/environment-pixi.md`: what replaces `environment.yml` and `conda-lock.yml`,
   the files to change, the order for existing projects, and the open HPC question. Not applied.
