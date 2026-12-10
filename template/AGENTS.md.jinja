@@ -35,7 +35,10 @@ index`; edit a charter, not this table. Each line's next step is in its charter.
 - **Commits:** an agent commits on its own branch (`line/<slug>` or an agent branch), in its own
   worktree, when a step is done and at every stop, with a message that says what changed and
   why. It never commits on `main`, never merges into `main`, never pushes, and never rewrites
-  history without being asked. Branches and worktrees: see the next section.
+  history without being asked.{% if restricted_data %} Before each commit it reads the staged
+  diff against the restricted-data rule; if any file could hold record-level content the hooks
+  don't catch, it stops and asks instead of committing.{% endif %} Branches and worktrees: see
+  the next section.
 
 ## Branches and worktrees
 
@@ -111,10 +114,17 @@ The author is contacted for two reasons only: a decision only they can make, or 
 piece of work. Every report, after a step and at every stop, has this shape, about 200 words
 before "Details":
 
+{% if doc_profile == 'research' -%}
 1. **Where we are:** the paper's question, the line, and the question this step answers.
 2. **What we found:** the answer in words first, then the estimate that carries it (point, SE
    or CI, N as units × periods). "Nothing yet" if no result.
 3. **What it means for the paper:** which claim it supports, changes or leaves open.
+{%- else -%}
+1. **Where we are:** the project's goal, the line, and what this step was for.
+2. **What we found:** what now works or what came out, in words first, then the figure or
+   check that shows it. "Nothing yet" if no result.
+3. **What it means for the project:** which goal it moves, changes or leaves open.
+{%- endif %}
 4. **What I need from you:** "Nothing", or every open decision at once, each with its
    background, the options and what each costs, the recommendation, and the result to expect.
 5. **Details:** links to the pre-spec, notebook and `results.md`; one line per anomaly or
