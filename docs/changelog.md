@@ -10,8 +10,8 @@ summary: "What changed in the template, and why"
 - **2026-12-10.** Reports to the author get one plain shape (AGENTS.md "Reporting to the
   author": where we are, what we found, what it means for the paper, what I need from you,
   details), replacing the Author Brief; gate results and audits go to the record, not the
-  report. Agents commit on their own branch at the end of a step and create worktrees
-  themselves (never `main`, never push). Charter summaries are written in plain words
+  report. Agents commit on their own branch at the end of a step (never `main`, never
+  push); where the sandbox is on, the author creates worktrees and agents start inside them. Charter summaries are written in plain words
   (`docs/conventions.md`), and the charter gains a "**Needs the author.**" paragraph. The
   board opens with "What needs you" (from that paragraph) and "The story so far".
   Learned in growth-and-temperature: the author lost the thread among gate codes and

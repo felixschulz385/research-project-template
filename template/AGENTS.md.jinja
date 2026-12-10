@@ -44,8 +44,9 @@ index`; edit a charter, not this table. Each line's next step is in its charter.
 
 - **The main checkout stays on `main` and clean.** Do no work there except documentation.
 - **One worktree per active line of work:** `../{{ package }}-<slug>` on `line/<slug>`
-  (`git worktree add ../{{ package }}-<slug> -b line/<slug> main`). The agent creates and
-  removes worktrees itself and works there.
+  (`git worktree add ../{{ package }}-<slug> -b line/<slug> main`). Where the sandbox is on, it
+  blocks creating and removing worktrees, so the author runs those with `!`; an agent asks for
+  it in one line. Agents start their session inside the worktree, where they can commit.
 - **A second agent (e.g. Gemini) gets its own worktree per line:** `../{{ package }}-<slug>-gemini`,
   with branches `gemini/<slug>-<task>` cut from `line/<slug>`. An agent never switches branches
   in a worktree it does not own, and never works in another agent's tree.
