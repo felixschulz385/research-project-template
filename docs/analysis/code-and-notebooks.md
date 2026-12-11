@@ -1,7 +1,7 @@
 ---
 type: rule
 state: current
-updated: 2026-11-16
+updated: 2026-12-10
 area: analysis
 applies: always
 summary: "One specification module, one analysis module per line, notebooks of record per line, figures written by code"
@@ -31,6 +31,10 @@ summary: "One specification module, one analysis module per line, notebooks of r
 - `notebooks/<slug>/`, numbered in run order across the project; `notebooks/README.md` has one
   row per folder.
 - They are **runs of record** and keep their outputs, unless they read restricted data.
+- **Descriptives** (research profile): `notebooks/<slug>/descriptives/<prespec-name>.ipynb`,
+  one per step, unnumbered, with its record `<prespec-name>.checks.md`
+  (`docs/workflow/prespecification.md`). The checks live once in
+  `<package>/analysis/descriptives.py` (pandas and numpy only).
 - They find the project root by searching upward for `pyproject.toml`, never by a fixed `../..`.
 - Links to docs in Markdown cells are relative to the notebook and checked by the docs tool.
 - Execution: `jupyter nbconvert --to notebook --execute --inplace <nb>`; record long run times in
@@ -49,7 +53,8 @@ links broke silently when notebooks moved, until the docs tool checked them.
 
 ## How
 
-The template creates `analysis/spec.py` and `notebooks/README.md`.
+The template creates `analysis/spec.py`, `analysis/descriptives.py` (research profile) and
+`notebooks/README.md`.
 
 ## Per-project choices
 
@@ -58,4 +63,5 @@ The template creates `analysis/spec.py` and `notebooks/README.md`.
 
 ## Checked by
 
-`scripts/docs.py check` (notebook links); `ruff check` (the modules).
+`scripts/docs.py check` (notebook links; descriptives notebooks executed, their records
+passed and committed before the fits); `ruff check` (the modules).

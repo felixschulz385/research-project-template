@@ -1,0 +1,158 @@
+"""Data checks for a step's descriptives notebook (the ◇ D rules of its pre-spec).
+
+Each check returns a frame of rows ``check | detail | passed``; ``collect`` stacks them,
+``write_checks`` writes the record ``scripts/docs.py check`` reads, and ``raise_if_failed`` stops
+the notebook. Details carry counts and shares only, never a unit's id or values, because the
+record and the notebook outputs are committed.
+
+Blind to results: an outcome is only ever passed to ``outcome_pooled`` and
+``distribution_table``, which take no grouping. Leave outcomes out of ``missingness`` and
+``jumps``, which split by period. Template rule: docs/workflow/prespecification.md.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+
+COLUMNS = ["check", "detail", "passed"]
+
+
+def _rows(*rows: tuple[str, str, bool]) -> pd.DataFrame:
+    return pd.DataFrame([(c, d, bool(p)) for c, d, p in rows], columns=COLUMNS)
+
+
+def keys_unique(df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+    dup = int(df.duplicated(keys, keep=False).sum())
+    miss = int(df[keys].isna().any(axis=1).sum())
+    return _rows((f"keys unique: {', '.join(keys)}",
+                  f"{dup} row(s) share a key, {miss} row(s) with a missing key, of {len(df)}",
+                  dup == 0 and miss == 0))
+
+
+def balance(df: pd.DataFrame, unit: str, period: str, allowed_missing: int = 0) -> pd.DataFrame:
+    """Unit-period cells absent from the frame; passes if at most ``allowed_missing`` (the gaps
+    the pre-spec lists)."""
+    units, periods = df[unit].nunique(), df[period].nunique()
+    cells = len(df[[unit, period]].drop_duplicates())
+    gaps = units * periods - cells
+    return _rows((f"balance: {unit} x {period}",
+                  f"{units} units x {periods} periods, {gaps} cell(s) absent (allowed {allowed_missing})",
+                  gaps <= allowed_missing))
+
+
+def missingness(df: pd.DataFrame, columns: list[str], period: str,
+                max_share: float = 0.0) -> pd.DataFrame:
+    """Share missing per column, overall and in its worst period. Not for outcomes."""
+    rows = []
+    for c in columns:
+        if c == period:
+            continue
+        by = df[c].isna().groupby(df[period]).mean()
+        worst = by.idxmax() if len(by) else None
+        top = float(by.max()) if len(by) else 0.0
+        rows.append((f"missing: {c}", f"{df[c].isna().mean():.3f} overall, {top:.3f} at most "
+                     f"(period {worst}), allowed {max_share}", top <= max_share))
+    return _rows(*rows)
+
+
+def bounds(df: pd.DataFrame, limits: dict[str, tuple[float | None, float | None]]) -> pd.DataFrame:
+    """Values outside [low, high] (None: no bound), e.g. ``{"pop": (0, None), "share": (0, 1)}``."""
+    rows = []
+    for c, (lo, hi) in limits.items():
+        x = df[c]
+        out = int((x < lo).sum() if lo is not None else 0) + int((x > hi).sum() if hi is not None else 0)
+        rows.append((f"range: {c} in [{lo}, {hi}]", f"{out} value(s) outside, of {int(x.notna().sum())}", out == 0))
+    return _rows(*rows)
+
+
+def parts_within_total(df: pd.DataFrame, part: str, total: str, tol: float = 1e-9) -> pd.DataFrame:
+    over = int((df[part] > df[total] + tol).sum())
+    return _rows((f"part within total: {part} <= {total}", f"{over} row(s) above the total", over == 0))
+
+
+def sample_flow(steps: list[tuple[str, int, int | None]]) -> pd.DataFrame:
+    """(restriction, N after it, N expected or None) in order; passes where N equals the expected N."""
+    return _rows(*((f"sample: {label}", f"N = {n}" + (f", expected {exp}" if exp is not None else ""),
+                    exp is None or n == exp) for label, n, exp in steps))
+
+
+def exposure(df: pd.DataFrame, column: str, unit: str, cluster: str,
+             min_clusters: int | None = None) -> pd.DataFrame:
+    """Share exposed (non-zero), units ever exposed, clusters in all and with exposed units."""
+    x = df[column]
+    exposed = x.fillna(0) != 0
+    n_cl, cl_exp = df[cluster].nunique(), df.loc[exposed, cluster].nunique()
+    return _rows(
+        (f"exposure: {column}", f"{exposed.mean():.3f} of rows non-zero, {x.isna().mean():.3f} missing",
+         x.notna().any()),
+        (f"exposure: units ever exposed ({unit})",
+         f"{df.loc[exposed, unit].nunique()} of {df[unit].nunique()}", exposed.any()),
+        (f"exposure: clusters ({cluster})", f"{n_cl} clusters, {cl_exp} with exposure"
+         + (f", at least {min_clusters} needed" if min_clusters else ""),
+         min_clusters is None or cl_exp >= min_clusters),
+    )
+
+
+def jumps(df: pd.DataFrame, column: str, period: str, max_change: float = 0.5) -> pd.DataFrame:
+    """Change of the column's period total over the previous period; a change above
+    ``max_change`` (relative) marks a jump or coding break. Not for outcomes."""
+    tot = df.groupby(period)[column].sum(min_count=1).sort_index()
+    rel = tot.diff().abs() / tot.shift().abs()          # from a zero total: inf, a break
+    if rel.notna().any():
+        at, top = rel.idxmax(), float(rel.max())
+        detail = f"largest change {top:.2f} (into period {at}), allowed {max_change}"
+    else:
+        top, detail = 0.0, "no two consecutive periods with a non-zero total"
+    return _rows((f"jumps: {column} total by {period}", detail, top <= max_change))
+
+
+def outcome_pooled(y: pd.Series) -> pd.DataFrame:
+    """An outcome over the whole sample: missing and zero shares and range. No grouping, by design."""
+    n = int(y.notna().sum())
+    detail = (f"N = {n}, {y.isna().mean():.3f} missing, {(y == 0).mean():.3f} zero"
+              + (f", range [{y.min():.4g}, {y.max():.4g}]" if n and pd.api.types.is_numeric_dtype(y) else ""))
+    return _rows((f"outcome pooled: {y.name}", detail, n > 0))
+
+
+def distribution_table(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """Pooled shape of each column (for display): shares zero and negative, heaping at the
+    modal value, quantiles, skew."""
+    rows = {}
+    for c in columns:
+        v = df[c].dropna()
+        if v.empty:
+            continue
+        counts = v.value_counts(normalize=True)
+        rows[c] = {"n": len(v), "share_zero": (v == 0).mean(), "share_negative": (v < 0).mean(),
+                   "n_distinct": v.nunique(), "modal_share": counts.iloc[0], "min": v.min(),
+                   "p01": v.quantile(0.01), "median": v.median(), "p99": v.quantile(0.99),
+                   "max": v.max(), "skew": v.skew()}
+    return pd.DataFrame(rows).T
+
+
+def collect(checks: list[pd.DataFrame]) -> pd.DataFrame:
+    return pd.concat(checks, ignore_index=True) if checks else pd.DataFrame(columns=COLUMNS)
+
+
+def write_checks(table: pd.DataFrame, path: str | Path) -> Path:
+    """The check record next to the notebook, ``<name>.checks.md``: committed even where
+    restricted data keeps the notebook's outputs out of git."""
+    path = Path(path)
+    failed = int((~table["passed"].astype(bool)).sum())
+    lines = [f"# Data checks: {path.name.removesuffix('.checks.md')}", "",
+             f"Written by the last cell of `{path.name.removesuffix('.checks.md')}.ipynb`. "
+             f"{len(table)} check(s), {failed} failed.", "",
+             "| Check | Detail | Passed |", "|---|---|---|"]
+    for r in table.itertuples(index=False):
+        cell = [str(x).replace("|", "\\|").replace("\n", " ") for x in (r.check, r.detail)]
+        lines.append(f"| {cell[0]} | {cell[1]} | {'yes' if r.passed else 'no'} |")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def raise_if_failed(table: pd.DataFrame) -> None:
+    bad = table.loc[~table["passed"].astype(bool), "check"].tolist()
+    if bad:
+        raise AssertionError(f"{len(bad)} data check(s) failed: {'; '.join(bad)}. "
+                             "A surprise: stop and ask the author before any fit.")

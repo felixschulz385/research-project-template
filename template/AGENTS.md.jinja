@@ -93,7 +93,14 @@ index`; edit a charter, not this table. Each line's next step is in its charter.
 {% if doc_profile == 'research' -%}
 ## Executing a confirmed step
 
-- **Autonomous once a pre-spec is `confirmed`:** implement, unit tests and placebo, `ruff check .`
+- **Data checks first:** once a pre-spec is `confirmed`, build the step's frame and run its
+  descriptives notebook (`python scripts/docs.py new descriptives <slug> <name>`, then
+  `notebooks/<slug>/descriptives/<name>.ipynb`): one cell per ◇ D rule, outcomes pooled only,
+  never by exposure, treatment group or period. When every check passes, commit the notebook and
+  its record `<name>.checks.md` with `state: described`, then go on alone. A failed check is a
+  surprise: stop and ask. The fits come in a later commit; `docs.py check` fails a step whose
+  data checks and results arrive in the same commit.
+- **Autonomous once the data checks pass:** implement, unit tests and placebo, `ruff check .`
   and `python scripts/docs.py check`, run or submit the step's own fits and notebook, record the
   outcomes in the pre-spec's §5 and `results.md` (`state: recorded`), commit on the line's
   branch, then send one report (next section). No intermediate check-ins; routine engineering
@@ -101,7 +108,7 @@ index`; edit a charter, not this table. Each line's next step is in its charter.
   splitting a confirmed step into turns.
 - **Stop and ask only for:** (1) design judgment: drafting or amending a pre-spec (sample, fixed
   effects, clustering, ◇ rules), an ambiguous clause before the first fit, a framing call
-  (`outline.md`); (2) surprises: a construction check fails, an unexpected sample drop or
+  (`outline.md`); (2) surprises: a construction or data check fails, an unexpected sample drop or
   coding break, a failed placebo; (3) irreversible or shared actions: push, merge into `main`,
   `hpc sync`, deleting data or outputs, and any cluster job beyond the confirmed step's own fits
   and notebook (panel rebuilds, `data preprocess|assemble|fetch`).

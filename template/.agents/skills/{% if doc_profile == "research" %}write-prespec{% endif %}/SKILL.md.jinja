@@ -31,7 +31,8 @@ Pre-specification is a hard rule in `AGENTS.md`; doc metadata and life cycle are
 
 ## Discipline
 
-- **Life cycle:** `draft` → `confirmed` → `run` → `recorded` (or `withdrawn`).
+- **Life cycle:** `draft` → `confirmed` → `described` → `run` → `recorded` (or `withdrawn`). `described`: the step's data checks (◇ D) passed in its descriptives notebook, committed before any fit.
+- **Data checks:** write the ◇ D rules of §4 with each threshold as a number, which `docs.py check` requires once confirmed (keys, balance, missingness, ranges, sample flow, exposure, jumps, outcomes pooled only); keep `descriptives: required` in the front matter.
 - **Rule changes:** change a rule only through the dated **Change log** with a reason, and never after seeing a result the change could be fitted to. Construction checks that load no outcome may adjust construction rules; log them anyway.
 - **Debugging:** test code paths on a placebo (random-noise) outcome so debugging never inspects real results.
 - **Outcomes:** record numbers only in §5 after the run; never edit rules in §5.

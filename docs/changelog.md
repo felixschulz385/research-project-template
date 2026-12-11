@@ -7,6 +7,17 @@ summary: "What changed in the template, and why"
 
 # Changelog
 
+- **2026-12-10.** A mandatory data-descriptives step between `confirmed` and `run`
+  (`docs/workflow/prespecification.md`): new pre-specs carry `descriptives: required` and ◇ D
+  rules; `docs.py new descriptives <slug> <name>` writes
+  `notebooks/<slug>/descriptives/<name>.ipynb` on the checks in
+  `analysis/descriptives.py` (pandas only); its last cell writes `<name>.checks.md`. The state
+  `described` is new. `docs.py check` requires the notebook executed and its record passed and
+  committed strictly before the commit that sets the step to run or recorded;
+  `descriptives: backfill` skips the order check; older pre-specs are grandfathered, and
+  projects whose `docs.toml` lacks `described` see no change. CI fetches the full history. Also
+  fixed: the board crashed on the software profile, and lint errors in the docs tool tests.
+  Learned in an audit: one step's pre-spec, data and results arrived in a single commit.
 - **2026-12-10.** Reports to the author get one plain shape (AGENTS.md "Reporting to the
   author": where we are, what we found, what it means for the paper, what I need from you,
   details), replacing the Author Brief; gate results and audits go to the record, not the

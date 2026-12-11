@@ -7,6 +7,8 @@
     python scripts/docs.py new line <slug> --title "..."
     python scripts/docs.py new prespec <line> <name>    # prespec-<name>.md, next step number
     python scripts/docs.py new note <line> <name>       # notes/<name>.md
+    python scripts/docs.py new descriptives <line> <prespec-name> [--backfill]
+                                                        # notebooks/<line>/descriptives/<name>.ipynb
     python scripts/docs.py new <kind> <line>            # any other template: results, outline, ...
     python scripts/docs.py new source <key>             # docs/data/<key>/README.md
     python scripts/docs.py new design <name>            # docs/design/YYYY-MM-<name>.md
@@ -28,6 +30,7 @@ starts with a front-matter block::
     line: example              # required under docs/lines/<slug>/, equal to <slug>
     depends_on: [results.md]   # optional: paths relative to this file
     part: "Lead 3"             # optional, pre-specs: start of a Part cell in outline.md's Structure table
+    descriptives: required     # pre-specs: data checks before the fits (or backfill)
     ---
 
 Only flat ``key: value`` pairs and inline lists ``[a, b]`` are read.
@@ -51,6 +54,15 @@ rewrites from the metadata::
 (``README.md``) and its docs carry its slug; every relative Markdown link
 in the docs root, the extra files and the notebooks' Markdown cells resolves; a doc is not older than a
 doc it depends on (``depends_on``); generated blocks are current.
+
+**Descriptives** (when the prespec states include ``described``). A pre-spec in draft,
+confirmed or described carries ``descriptives: required`` (or ``backfill``); older ones without
+the field are grandfathered. From ``described`` on, the step's notebook
+``notebooks/<line>/descriptives/<name>.ipynb`` and the check record its last cell writes,
+``<name>.checks.md``, are tracked; the notebook is executed without error (or fully stripped,
+where restricted data keeps outputs out of git) and no check in the record failed. With
+``required``, the record's first commit comes strictly before the first commit that sets the
+pre-spec to run or recorded (needs full git history).
 """
 from __future__ import annotations
 
@@ -399,9 +411,124 @@ def check_depends(docs: list[Doc]) -> list[str]:
     return errs
 
 
+# -- descriptives -----------------------------------------------------------------------------
+
+DESCRIBED = ("described", "run", "recorded")
+FAILED_ROW_RE = re.compile(r"^\|.*\|\s*no\s*\|\s*$", re.M)   # a "| ... | no |" row of <name>.checks.md
+D_RULE_RE = re.compile(r"^- \*\*◇ (D\d+)\b.*$", re.M)        # first line of a data-check rule
+
+
+def _git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+
+
+def descriptives_paths(d: Doc, cfg: dict) -> tuple[Path, Path]:
+    """The step's descriptives notebook and the check record its last cell writes."""
+    folder = ROOT / (cfg["notebooks"] or ["notebooks"])[0] / d.path.parent.name / "descriptives"
+    name = d.path.stem.removeprefix("prespec-")
+    return folder / f"{name}.ipynb", folder / f"{name}.checks.md"
+
+
+def _tracked(p: Path) -> bool:
+    return bool(_git("ls-files", "--cached", "--", p.relative_to(ROOT).as_posix()).stdout.strip())
+
+
+def _restricted() -> bool:
+    """The project names restricted data, so the hooks keep matching notebooks' outputs out of git."""
+    f = ROOT / ".githooks" / "restricted-patterns.txt"
+    return f.exists() and any(x.strip() and not x.lstrip().startswith("#") for x in f.read_text().splitlines())
+
+
+def _notebook_errs(nb: Path) -> tuple[list[str], bool]:
+    """(problems, stripped): executed top to bottom without an error, or, in a project with
+    restricted data, carrying no output at all."""
+    import json
+    rel = nb.relative_to(ROOT).as_posix()
+    try:
+        cells = json.loads(nb.read_text(encoding="utf-8")).get("cells", [])
+    except json.JSONDecodeError:
+        return [f"{rel}: not valid JSON"], False
+    code = [c for c in cells if c.get("cell_type") == "code" and "".join(c.get("source", [])).strip()]
+    ran = [c.get("execution_count") is not None for c in code]
+    if any(o.get("output_type") == "error" for c in code for o in c.get("outputs", [])):
+        return [f"{rel}: a cell ended in an error (a failed data check is a stop: ask the author)"], False
+    if all(ran):
+        return [], False
+    if not any(ran) and not any(c.get("outputs") for c in code) and _restricted():
+        return [], True
+    return [f"{rel}: not every code cell ran (jupyter nbconvert --to notebook --execute --inplace {rel})"], False
+
+
+def _order_errs(d: Doc, nb: Path, record: Path) -> list[str]:
+    """The first commits of the notebook and of its check record are ancestors of, and not the
+    same as, the first commit that sets the pre-spec to run or recorded. Fails, never passes,
+    when history is missing."""
+    if _git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+        return [f"{d.rel}: shallow clone, cannot show the data checks came before the run "
+                f"(fetch the full history: git fetch --unshallow; in CI fetch-depth: 0)"]
+    if _git("rev-parse", "--verify", "-q", "HEAD").returncode:
+        return [f"{d.rel}: no commit yet, cannot show the data checks came before the run"]
+    runs = _git("log", "--format=%H", "-G^state: (run|recorded)", "--", d.rel).stdout.split()
+    errs = []
+    for f in (nb, record):
+        rel = f.relative_to(ROOT).as_posix()
+        added = _git("log", "--diff-filter=A", "--format=%H", "--", rel).stdout.split()
+        if not added:
+            errs.append(f"{d.rel}: {rel} is in no commit yet; commit the descriptives before the "
+                        f"commit that sets the step to run")
+        elif runs and (added[-1] == runs[-1] or
+                       _git("merge-base", "--is-ancestor", added[-1], runs[-1]).returncode):
+            errs.append(f"{d.rel}: {rel} (first commit {added[-1][:8]}) does not come before the commit "
+                        f"that set the step to run or recorded ({runs[-1][:8]}); a step whose results "
+                        f"came first is 'descriptives: backfill'")
+    return errs             # no run commit yet: the next commit sets it, after both
+
+
+def check_descriptives(docs: list[Doc], cfg: dict) -> list[str]:
+    if "described" not in cfg["types"].get("prespec", {}).get("states", []):
+        return []           # the project has not taken up the descriptives step
+    errs = []
+    for d in docs:
+        if d.meta.get("type") != "prespec":
+            continue
+        mode, state = d.meta.get("descriptives"), d.meta.get("state")
+        if not mode:
+            if state in ("draft", "confirmed", "described"):
+                errs.append(f"{d.rel}: missing 'descriptives' (required; backfill if the results came first)")
+            continue
+        if mode not in ("required", "backfill"):
+            errs.append(f"{d.rel}: 'descriptives' is required or backfill, not '{mode}'")
+            continue
+        if mode == "required" and state not in ("draft", "withdrawn"):
+            open_ = [m.group(1) for m in D_RULE_RE.finditer(d.body) if "…" in m.group(0)]
+            if open_:
+                errs.append(f"{d.rel}: ◇ {', '.join(open_)} has no number yet ('…'): state each "
+                            f"threshold before the pre-spec is confirmed")
+        if state not in DESCRIBED:
+            continue
+        nb, record = descriptives_paths(d, cfg)
+        here = len(errs)
+        for p in (nb, record):
+            if not p.exists():
+                errs.append(f"{d.rel}: no {p.relative_to(ROOT).as_posix()} (python scripts/docs.py new "
+                            f"descriptives {d.path.parent.name} {nb.stem}, then run it)")
+            elif not _tracked(p):
+                errs.append(f"{d.rel}: {p.relative_to(ROOT).as_posix()} is not tracked (git add it)")
+        if len(errs) > here:
+            continue
+        errs += _notebook_errs(nb)[0]
+        if FAILED_ROW_RE.search(record.read_text(encoding="utf-8")):
+            errs.append(f"{d.rel}: a data check failed in {record.relative_to(ROOT).as_posix()} "
+                        f"(a surprise: stop and ask the author)")
+        if mode == "required" and state in ("run", "recorded"):
+            errs += _order_errs(d, nb, record)
+    return errs
+
+
 def cmd_check(cfg: dict) -> int:
     docs = docs_under_root(cfg)
-    errs = check_meta(docs, cfg) + check_links(cfg) + check_notebook_links(cfg) + check_depends(docs)
+    errs = (check_meta(docs, cfg) + check_links(cfg) + check_notebook_links(cfg) + check_depends(docs)
+            + check_descriptives(docs, cfg))
     for h in block_hosts(cfg):
         try:
             old, new = regenerate(h, docs, cfg)
@@ -434,9 +561,9 @@ def cmd_index(cfg: dict) -> int:
 DECIDED_RE = re.compile(r"\*\*Decided.*?\d{4}-\d{2}-\d{2}", re.S)
 ITEM_RE = re.compile(r"^\d+\. ", re.M)
 EREF_RE = re.compile(r"\bE(\d+)\b")
-ACTIVE = ("draft", "confirmed", "run")
+ACTIVE = ("draft", "confirmed", "described", "run")
 TAG_CLASS = {**dict.fromkeys(("done", "recorded", "complete", "final"), "ok"),
-             **dict.fromkeys(("draft", "confirmed", "run", "active", "proposed", "planned"), "info"),
+             **dict.fromkeys(("draft", "confirmed", "described", "run", "active", "proposed", "planned"), "info"),
              **dict.fromkeys(("withdrawn", "stopped", "problem(s)"), "warn")}
 CSS = """:root{--bg:#f7f7f5;--fg:#1d1d1d;--mut:#666;--card:#fff;--line:#d9d9d6;--ok:#1a7f37;--okbg:#dcf5e3;
 --mid:#8a5a00;--midbg:#fff3c4;--info:#0b62c4;--infobg:#e0efff;--warn:#c62828;--warnbg:#fde7e7}
@@ -625,7 +752,7 @@ def _line(ch: Doc, docs: list[Doc], cfg: dict, errs: list[str]) -> str:
     specs = sorted((d for d in docs if d.meta.get("type") == "prespec" and d.path.parent == line_dir),
                    key=lambda d: (_step(d), d.rel))
     parts, rows, ev = outline_parts(line_dir), charter_rows(ch.body), evidence(line_dir)
-    counts = ", ".join(f"{n} {s}" for s in cfg["types"]["prespec"]["states"]
+    counts = ", ".join(f"{n} {s}" for s in cfg["types"].get("prespec", {}).get("states", [])
                        if (n := sum(d.meta.get("state") == s for d in specs)))
     bad = [x for x in errs if x.startswith((f"docs/lines/{slug}/", f"docs/lines/{slug}:"))]
     open_ = [(d, t) for d in specs for t in open_decisions(d.body)]
@@ -760,7 +887,83 @@ def _next_step(folder: Path) -> int:
     return max(steps, default=0) + 1
 
 
-SPECIAL = {"line", "prespec", "note", "source", "design"}
+SPECIAL = {"line", "prespec", "note", "source", "design", "descriptives"}
+
+# (title, code) per ◇ D check of the descriptives notebook; outcomes appear pooled only.
+D_CHECKS = [
+    ("Panel keys are unique", "checks.append(dsc.keys_unique(df, KEYS))\nchecks[-1]"),
+    ("Balance, or only the gaps the pre-spec lists",
+     "checks.append(dsc.balance(df, UNIT, PERIOD, allowed_missing=0))\nchecks[-1]"),
+    ("Missingness by variable and period (no outcome)",
+     "checks.append(dsc.missingness(df, NOT_OUTCOMES, PERIOD, max_share=0.0))\nchecks[-1]"),
+    ("Ranges and impossible values",
+     "checks.append(dsc.bounds(df, {}))           # {column: (low, high)}; None for no bound\n"
+     "# checks.append(dsc.parts_within_total(df, 'part', 'total'))\nchecks[-1]"),
+    ("Sample flow against the expected N",
+     "checks.append(dsc.sample_flow([            # (restriction, N after it, N expected or None)\n"
+     "    (\"analysis frame\", len(df), None),\n]))\nchecks[-1]"),
+    ("Exposure: distribution, treated units, clusters",
+     "checks.append(dsc.exposure(df, EXPOSURE, UNIT, CLUSTER, min_clusters=None))\n"
+     "dsc.distribution_table(df, [EXPOSURE])"),
+    ("Jumps and coding breaks (period totals, no outcome)",
+     "checks.append(pd.concat([dsc.jumps(df, c, PERIOD, max_change=0.5) for c in SERIES]))\nchecks[-1]"),
+    ("Outcomes, pooled only",
+     "checks.append(pd.concat([dsc.outcome_pooled(df[c]) for c in OUTCOMES]))\n"
+     "dsc.distribution_table(df, OUTCOMES)"),
+]
+
+
+def _package() -> str:
+    try:
+        with open(ROOT / "pyproject.toml", "rb") as f:
+            return tomllib.load(f)["project"]["name"].replace("-", "_")
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return "TODO_package"
+
+
+def descriptives_notebook(spec: Doc, nb: Path, record: Path, backfill: bool) -> dict:
+    """The skeleton of a step's descriptives notebook (nbformat 4, built with json only)."""
+    def md(text: str) -> dict:
+        return {"cell_type": "markdown", "metadata": {}, "source": text.splitlines(keepends=True)}
+
+    def code(text: str) -> dict:
+        return {"cell_type": "code", "execution_count": None, "metadata": {}, "outputs": [],
+                "source": text.splitlines(keepends=True)}
+
+    title = spec.title.removesuffix(" (Pre-Specification)")
+    cells = [md(f"**Backfill.** Written {dt.date.today()}, after this step's results were seen. It "
+                f"shows the data are clean; it does not show the checks came before the fits.")] if backfill else []
+    cells += [
+        md(f"# Data checks: {title}\n\nPre-spec: [{spec.path.name}]({_rel_link(nb, spec.path)}), the ◇ D "
+           f"rules in §4. Runs before any fit. Outcomes appear pooled only (missingness, zero share, "
+           f"range, distribution over the whole sample), never by exposure, treatment group or period. "
+           f"The last cell writes the check record `{record.name}` and stops if a check failed."),
+        code("from pathlib import Path\n\nimport pandas as pd\n\n"
+             f"from {_package()}.analysis import descriptives as dsc\n\n"
+             "ROOT = next(p for p in [Path.cwd(), *Path.cwd().parents] if (p / \"pyproject.toml\").exists())\n"
+             "checks = []"),
+        code("# The step's frame, built exactly as its fits will build it.\n"
+             "df = ...  # TODO\n"
+             "KEYS, UNIT, PERIOD = [\"unit\", \"year\"], \"unit\", \"year\"  # TODO\n"
+             "EXPOSURE, CLUSTER = \"exposure\", \"unit\"  # TODO\n"
+             "OUTCOMES = [\"outcome\"]  # TODO: shown pooled only\n"
+             "NOT_OUTCOMES = [c for c in df.columns if c not in OUTCOMES]\n"
+             "SERIES = [c for c in NOT_OUTCOMES if c not in [*KEYS, EXPOSURE]  # TODO: jumps in these\n"
+             "          and pd.api.types.is_numeric_dtype(df[c])]"),
+    ]
+    for head, src in D_CHECKS:
+        cells += [md(f"## {head}"), code(src)]
+    rec = record.relative_to(ROOT).as_posix()
+    cells += [
+        md("**Reading the results.** TODO after the run: what the checks show, in words. A failed "
+           "check is a surprise: stop and ask the author before any fit."),
+        code("table = dsc.collect(checks)\n"
+             f"dsc.write_checks(table, ROOT / \"{rec}\")\n"
+             "dsc.raise_if_failed(table)\ntable"),
+    ]
+    return {"cells": cells, "nbformat": 4, "nbformat_minor": 5,
+            "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
+                         "language_info": {"name": "python"}}}
 
 
 def cmd_new(cfg: dict, a: argparse.Namespace) -> int:
@@ -783,9 +986,22 @@ def cmd_new(cfg: dict, a: argparse.Namespace) -> int:
     else:                                   # a doc inside a line
         if not (lines / a.name / "README.md").exists():
             sys.exit(f"no line '{a.name}' (python scripts/docs.py new line {a.name})")
-        if a.kind in ("prespec", "note") and not a.extra:
+        if a.kind in ("prespec", "note", "descriptives") and not a.extra:
             sys.exit(f"name the {a.kind}: python scripts/docs.py new {a.kind} {a.name} <name>")
-        if a.kind == "prespec":
+        if a.kind == "descriptives":
+            import json
+            name = a.extra.removesuffix(".md").removeprefix("prespec-")
+            spec = lines / a.name / f"prespec-{name}.md"
+            if not spec.exists():
+                sys.exit(f"no pre-spec {spec.relative_to(ROOT)}")
+            nb, record = descriptives_paths(read_doc(spec), cfg)
+            if nb.exists():
+                sys.exit(f"{nb.relative_to(ROOT)} exists")
+            nb.parent.mkdir(parents=True, exist_ok=True)
+            nb.write_text(json.dumps(descriptives_notebook(read_doc(spec), nb, record, a.backfill),
+                                     indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+            print(f"created {nb.relative_to(ROOT)}")
+        elif a.kind == "prespec":
             step = _next_step(lines / a.name)
             _fill(tmpl / "prespec.md", lines / a.name / f"prespec-{_slug(a.extra)}.md", line=a.name,
                   step=step, title=a.title or a.extra)
@@ -810,8 +1026,10 @@ def main(argv: list[str] | None = None) -> int:
     n = sub.add_parser("new", help="a new doc from its template")
     n.add_argument("kind", help="line, prespec, note, source, design, or any template in docs/templates")
     n.add_argument("name", help="line slug, source key or design topic")
-    n.add_argument("extra", nargs="?", help="prespec or note name")
+    n.add_argument("extra", nargs="?", help="prespec or note name; for descriptives, the pre-spec's")
     n.add_argument("--title")
+    n.add_argument("--backfill", action="store_true",
+                   help="descriptives: the notebook is written after the step's results")
     a = p.parse_args(argv)
     if a.root:
         ROOT = Path(a.root).resolve()

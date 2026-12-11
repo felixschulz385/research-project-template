@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install copier ruff pytest pyyaml
+      - run: pip install copier ruff pytest pyyaml pandas numpy
       - name: Render ${{ matrix.name }}
         run: copier copy --defaults --trust --vcs-ref HEAD ${{ matrix.data }} . "$RUNNER_TEMP/p"
       - name: Checks of the rendered project

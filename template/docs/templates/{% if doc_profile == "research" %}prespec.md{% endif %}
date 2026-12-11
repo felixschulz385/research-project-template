@@ -4,6 +4,7 @@ state: draft
 updated: {{date}}
 line: {{line}}
 step: {{step}}
+descriptives: required   # data checks before any fit; "backfill" only for a step whose results came first
 summary: "Step {{step}}: what this step tests"
 # part: "Lead 3"   (optional) start of a Part cell in the line outline.md Structure table; groups the step on `docs.py board`
 ---
@@ -11,7 +12,9 @@ summary: "Step {{step}}: what this step tests"
 # {{title}} (Pre-Specification)
 
 <!-- A pre-spec fixes the rules of one step before it runs. States: draft → confirmed (the
-     author's decisions in §0 taken) → run (fits done) → recorded (outcomes in §5).
+     author's decisions in §0 taken) → described (the data checks of ◇ D pass in
+     notebooks/<line>/descriptives/<name>.ipynb, committed) → run (fits done) → recorded
+     (outcomes in §5).
      Change a rule only through the change log, with a date and a reason, and never after
      seeing a result the change could be fitted to. Checks that load no outcome may change
      construction rules; log them anyway. -->
@@ -44,9 +47,22 @@ The models, block by block: outcome, regressors, fixed effects, clusters, sample
 ## 4. ◇ Rules
 
 <!-- One ◇ rule per claim: what must hold, at what threshold, after which correction, and how
-     the result is labelled otherwise. Construction checks (◇ G…) load no outcome. -->
+     the result is labelled otherwise. Construction checks (◇ G…) load no outcome. Data checks
+     (◇ D…) run in the descriptives notebook before any fit; each states its threshold as a
+     number (docs.py check refuses a '…' left in one once the pre-spec is confirmed), and a
+     failed one is a stop. Outcomes appear there pooled only, never by exposure, treatment
+     group or period. -->
 
 - **◇ G1, construction (loads no outcome).** …
+- **◇ D1, panel keys.** The keys (…) are unique.
+- **◇ D2, balance.** The panel is balanced, or its only gaps are: …
+- **◇ D3, missingness.** By variable and year, at most … missing (outcomes: pooled only).
+- **◇ D4, ranges.** No impossible values: … (negatives in …, a part above its total in …).
+- **◇ D5, sample flow.** N after each restriction equals the expected N: … → … → ….
+- **◇ D6, exposure.** Its distribution, the treated units (…) and the clusters (at least …).
+- **◇ D7, jumps.** No period-on-period change in a series' total above … (coding breaks).
+- **◇ D8, outcomes pooled.** Missing share, zero share, range and distribution over the whole
+  sample only.
 - **◇ A1.** "…" is claimed only if …
 
 ## 5. Outcomes

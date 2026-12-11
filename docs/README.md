@@ -38,7 +38,7 @@ says when a rule is relevant.
 | [agent-skills](workflow/agent-skills.md) | Recurring task procedures live as Agent Skills in .agents/skills/, symlinked from .claude/skills, in short tool-neutral prose | always |
 | [documentation](workflow/documentation.md) | Docs by line of work, a type and a state in every doc's header, generated tables, and a checker in the hook and CI | always |
 | [lines-of-work](workflow/lines-of-work.md) | A line of work is one question with its own life cycle; its slug names its docs, branch, code and notebooks | always |
-| [prespecification](workflow/prespecification.md) | Each step's rules are written and confirmed before it loads an outcome; changes go through a dated change log | research profile |
+| [prespecification](workflow/prespecification.md) | Each step's rules are written and confirmed before it loads an outcome, and its data checked before any fit; changes go through a dated change log | research profile |
 <!-- docs:end -->
 
 ## Repository: how any project's repository looks

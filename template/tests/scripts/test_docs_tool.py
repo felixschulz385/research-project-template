@@ -172,17 +172,152 @@ def test_board_overview_needs_the_author(repo: Path):
 
 def test_index_lists_a_conflicted_doc_once(repo: Path):
     """During a merge, git ls-files lists a conflicted file once per stage; index must not."""
-    g = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a],
-                                  cwd=repo, check=True, capture_output=True)
+    def g(*a: str) -> None:
+        _git(repo, *a)
     _run(repo, "new", "line", "demo", "--title", "Demo line")
     _run(repo, "new", "note", "demo", "first check")
     _run(repo, "index")
-    g("add", "-A"); g("commit", "-qm", "base"); g("branch", "side")
+    g("add", "-A")
+    g("commit", "-qm", "base")
+    g("branch", "side")
     note = repo / "docs/lines/demo/notes/first-check.md"
-    note.write_text(note.read_text() + "\nmain\n"); g("commit", "-qam", "main")
+    note.write_text(note.read_text() + "\nmain\n")
+    g("commit", "-qam", "main")
     g("checkout", "-q", "side")
-    note.write_text(note.read_text() + "\nside\n"); g("commit", "-qam", "side")
+    note.write_text(note.read_text() + "\nside\n")
+    g("commit", "-qam", "side")
     g("checkout", "-q", "-")
     assert subprocess.run(["git", "merge", "side"], cwd=repo, capture_output=True).returncode != 0
     assert _run(repo, "index").returncode == 0
     assert (repo / "docs/lines/demo/README.md").read_text().count("(notes/first-check.md)") == 1
+
+
+def _git(repo: Path, *a: str) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=repo, check=True,
+                   capture_output=True)
+
+
+def _describe(repo: Path, spec: Path, mode: str = "required", state: str = "described",
+              failed: bool = False, ran: bool = True) -> None:
+    """Set the pre-spec's field and state; write its descriptives notebook as if executed, and its record."""
+    import json
+    text = re.sub(r"^descriptives: .*$", f"descriptives: {mode}", spec.read_text(), flags=re.M)
+    text = re.sub(r"^- \*\*◇ D\d+.*$", lambda m: m.group(0).replace("…", "1"), text, flags=re.M)
+    spec.write_text(re.sub(r"^state: .*$", f"state: {state}", text, flags=re.M))
+    nb = repo / "notebooks/demo/descriptives/alpha.ipynb"
+    if not nb.exists():
+        assert _run(repo, "new", "descriptives", "demo", "alpha").returncode == 0
+    book = json.loads(nb.read_text())
+    code = [c for c in book["cells"] if c["cell_type"] == "code"]
+    for i, c in enumerate(code, 1):
+        c["execution_count"] = i if ran or i == 1 else None
+    nb.write_text(json.dumps(book))
+    nb.with_name("alpha.checks.md").write_text(f"| Check | Detail | Passed |\n|---|---|---|\n"
+                                               f"| keys | 0 | {'no' if failed else 'yes'} |\n")
+    _run(repo, "index")
+
+
+def _set_state(repo: Path, spec: Path, state: str) -> None:
+    spec.write_text(re.sub(r"^state: .*$", f"state: {state}", spec.read_text(), flags=re.M))
+    _run(repo, "index")
+
+
+@pytest.mark.skipif(not (TEMPLATES / "prespec.md").exists(), reason="no prespec template")
+def test_descriptives_notebook_and_order(repo: Path, tmp_path_factory):
+    _run(repo, "new", "line", "demo")
+    _run(repo, "new", "prespec", "demo", "alpha")
+    _run(repo, "index")
+    spec = repo / "docs/lines/demo/prespec-alpha.md"
+    assert "descriptives: required" in spec.read_text()
+    assert _run(repo, "check").returncode == 0                      # draft: nothing to show yet
+    _set_state(repo, spec, "confirmed")
+    assert "has no number yet" in _run(repo, "check").stdout       # thresholds before confirming
+    _describe(repo, spec)
+    nb = repo / "notebooks/demo/descriptives/alpha.ipynb"
+    assert "prespec-alpha.md" in nb.read_text() and "Backfill" not in nb.read_text()
+    assert "is not tracked" in _run(repo, "check").stdout
+    _git(repo, "add", "-A")
+    assert _run(repo, "check").returncode == 0, _run(repo, "check").stdout
+    _git(repo, "commit", "-qm", "descriptives")
+    _set_state(repo, spec, "recorded")                                    # the upcoming commit sets it
+    assert _run(repo, "check").returncode == 0
+    _git(repo, "commit", "-qam", "results")
+    r = _run(repo, "check")
+    assert r.returncode == 0, r.stdout                              # descriptives came first
+    shallow = tmp_path_factory.mktemp("shallow")
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(shallow)], check=True)
+    assert "shallow clone" in _run(shallow, "check").stdout        # no history: fail, not pass
+
+
+@pytest.mark.skipif(not (TEMPLATES / "prespec.md").exists(), reason="no prespec template")
+def test_descriptives_same_commit_fails_backfill_passes(repo: Path):
+    _run(repo, "new", "line", "demo")
+    _run(repo, "new", "prespec", "demo", "alpha")
+    _run(repo, "index")
+    spec = repo / "docs/lines/demo/prespec-alpha.md"
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "draft")
+    _describe(repo, spec, state="recorded")
+    _git(repo, "add", "-A")
+    assert "is in no commit yet" in _run(repo, "check").stdout     # pre-commit: same commit
+    _git(repo, "commit", "-qm", "pre-spec, data checks and results at once")
+    assert "does not come before" in _run(repo, "check").stdout
+    _describe(repo, spec, mode="backfill", state="recorded")
+    assert _run(repo, "check").returncode == 0                      # backfill: no order check
+    _describe(repo, spec, mode="backfill", state="recorded", failed=True)
+    assert "a data check failed" in _run(repo, "check").stdout
+    _describe(repo, spec, mode="backfill", state="recorded", ran=False)
+    assert "not every code cell ran" in _run(repo, "check").stdout
+
+
+@pytest.mark.skipif(not (TEMPLATES / "prespec.md").exists(), reason="no prespec template")
+def test_descriptives_field_grandfathering_and_backfill_cell(repo: Path):
+    _run(repo, "new", "line", "demo")
+    _run(repo, "new", "prespec", "demo", "alpha")
+    _run(repo, "index")
+    spec = repo / "docs/lines/demo/prespec-alpha.md"
+    spec.write_text(re.sub(r"^descriptives: .*\n", "", spec.read_text(), flags=re.M))
+    assert "missing 'descriptives'" in _run(repo, "check").stdout   # new steps must carry it
+    _set_state(repo, spec, "recorded")
+    assert _run(repo, "check").returncode == 0                      # older steps: grandfathered
+    assert _run(repo, "new", "descriptives", "demo", "prespec-alpha.md", "--backfill").returncode == 0
+    assert "**Backfill.**" in (repo / "notebooks/demo/descriptives/alpha.ipynb").read_text()
+
+
+@pytest.mark.skipif(not (TEMPLATES / "prespec.md").exists(), reason="no prespec template")
+def test_descriptives_notebook_itself_must_come_first(repo: Path):
+    """A record committed early does not cover a notebook first committed with the results."""
+    _run(repo, "new", "line", "demo")
+    _run(repo, "new", "prespec", "demo", "alpha")
+    spec = repo / "docs/lines/demo/prespec-alpha.md"
+    _describe(repo, spec)
+    nb = repo / "notebooks/demo/descriptives/alpha.ipynb"
+    _git(repo, "add", "-A")
+    _git(repo, "rm", "-q", "--cached", str(nb))
+    _git(repo, "commit", "-qm", "record only")
+    _set_state(repo, spec, "recorded")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "notebook and results")
+    out = _run(repo, "check").stdout
+    assert "alpha.ipynb (first commit" in out and "alpha.checks.md (first commit" not in out
+
+
+@pytest.mark.skipif(not (TEMPLATES / "prespec.md").exists(), reason="no prespec template")
+def test_descriptives_stripped_only_with_restricted_data(repo: Path):
+    import json
+    _run(repo, "new", "line", "demo")
+    _run(repo, "new", "prespec", "demo", "alpha")
+    spec = repo / "docs/lines/demo/prespec-alpha.md"
+    _describe(repo, spec)
+    nb = repo / "notebooks/demo/descriptives/alpha.ipynb"
+    book = json.loads(nb.read_text())
+    for c in book["cells"]:
+        if c["cell_type"] == "code":
+            c["execution_count"], c["outputs"] = None, []
+    nb.write_text(json.dumps(book))
+    _git(repo, "add", "-A")
+    assert "not every code cell ran" in _run(repo, "check").stdout    # no restricted data
+    (repo / ".githooks").mkdir()
+    (repo / ".githooks/restricted-patterns.txt").write_text("# sources\nvendor_db\n")
+    r = _run(repo, "check")
+    assert r.returncode == 0, r.stdout                                # stripped by the hooks

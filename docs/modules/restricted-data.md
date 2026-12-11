@@ -1,7 +1,7 @@
 ---
 type: rule
 state: current
-updated: 2026-11-16
+updated: 2026-12-10
 area: modules
 applies: opt-in: restricted data
 summary: "Licensed or confidential records never reach git: a hard rule in AGENTS.md, configured hooks, restricted/ folders"
@@ -22,6 +22,8 @@ If the project uses licensed or confidential data:
   e.g. `output/figures/restricted/`.
 - **Notebooks** whose code matches a pattern are committed without outputs; a notebook that
   reaches the data indirectly (through an analysis module) gets a `!` line in the whitelist.
+  A step's descriptives notebook is then committed stripped, and its record
+  `<prespec-name>.checks.md` (counts and shares only, no ids) is the evidence the checks ran.
 - Write the rule and the patterns **before the first commit that touches the data**.
 
 ## Why
